@@ -1,0 +1,162 @@
+name: tovarna flake hunt
+
+# Reusable workflow (workflow_call), port of upstream nightly-flake-hunt.yml: the night hunt for flaky checks (DLUH-125, #1183). At night, when the machine is free, it runs `local-checks --full --retry-failed` three times over
+# the default branch and reports the flaky checks AHEAD of time: a message only on a finding (names of the checks + the run link), otherwise only the run summary.
+# WHY (upstream, 12. 11. 2026): the train stood ~4 h on two flaky checks that showed up only in the batch gate.
+# Called from templates/workflows/flake-hunt.yml, which owns the triggers (`schedule`, `workflow_dispatch`), `concurrency` (group `nightly-flake-hunt`, one run per night, a started run is not cancelled).
+# HOW: only the default branch (cron and a manual run from it; never another branch), the runner of the checks (runners.gate; the code is the code of the DEFAULT branch, no PR code), `contents: read` + read-only API.
+# The first step after the checkout skips the run (success) when a PR with the ready label is open or the captain / the window runs - the hunt must not hold up the captain (an unreadable state = skip, fail safe).
+# AUDIT-FLAKE-1 (upstream #2020): two jobs. `hunt` runs the checks WITHOUT an environment and WITHOUT any secret (the child gets an allow-list environment only) and writes a JSON with check names and counts
+# only, uploaded as the artifact `flake-hunt`. `report` runs on a GitHub-hosted runner with the notification environment, runs no project code (no install), downloads the artifact and reports
+# (summary always, message only on a finding or when the hunt did not finish). The notification secrets and the event HMAC are read only by the report step. Nothing is deployed or written to the repository.
+# Not carried over: the dependency cache (speed only), the sibling checkout of the app repository with DOCS_VERIFY_TOKEN, `vendor-core.mjs --prepare` (the project passes it as `prepare-command`).
+
+on:
+  workflow_call:
+    inputs:
+      runs-on-hosted: { description: 'JSON of the runner label(s) of the other GitHub-hosted jobs (runners.hosted; hosted only, doctor refuses a self-hosted label).', type: string, required: false, default: '"ubuntu-24.04"' }
+      repo:
+        description: Repository this workflow may run in (project.repo).
+        type: string
+        required: true
+      default-branch:
+        description: Default branch (project.defaultBranch).
+        type: string
+        required: true
+      gate-runs-on:
+        description: JSON of the runner label(s) of the checks (runners.gate); runs the checks of the default branch only.
+        type: string
+        required: false
+        default: '"ubuntu-24.04"'
+      notify-environment:
+        description: GitHub environment of the notification secrets (names.notifyEnvironment).
+        type: string
+        required: true
+      install-command:
+        description: Dependency install command of the project (no secrets); empty = none.
+        type: string
+        required: false
+        default: 'npm ci --ignore-scripts --no-audit --no-fund'
+      prepare-command:
+        description: Optional project command run after the install and before the hunt (e.g. build of a vendored package); empty = none.
+        type: string
+        required: false
+        default: ''
+    secrets:
+      NOTIFY_BOT_TOKEN:
+        required: false
+      NOTIFY_CHAT_ID:
+        required: false
+      EVENT_HMAC:
+        required: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  hunt:
+    name: Hunt for flaky checks (3x check:full)
+    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.repository == inputs.repo && github.event.repository.full_name == github.repository && github.event.repository.fork == false && github.ref == format('refs/heads/{0}', inputs.default-branch) }}
+    runs-on: ${{ fromJSON(inputs.gate-runs-on) }}
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      skip: ${{ steps.skip.outputs.skip }}
+      hunted: ${{ steps.lov.outputs.hunted }}
+    steps:
+      - name: Checkout of the default branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          ref: ${{ github.sha }}
+          # the checks need the history of the default branch (merge-base) and fail closed
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: FilHerCZ/tovarna/actions/setup@v0
+
+      # Read-only API; an error or an unreadable state = skip (the hunt is not more important than the train).
+      - name: Skip when the hunt would hold up the captain
+        id: skip
+        uses: FilHerCZ/tovarna/actions/run-task@v0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        with:
+          task: flake-hunt
+          args: --check-skip
+
+      # The commands are set by the caller template (the project), never by an event; they reach the shell through env only.
+      - name: Install the dependencies
+        if: ${{ steps.skip.outputs.skip != 'true' }}
+        env:
+          INSTALL_COMMAND: ${{ inputs.install-command }}
+          PREPARE_COMMAND: ${{ inputs.prepare-command }}
+        run: |
+          if [ -n "$INSTALL_COMMAND" ]; then bash -ec "$INSTALL_COMMAND"; fi
+          if [ -n "$PREPARE_COMMAND" ]; then bash -ec "$PREPARE_COMMAND"; fi
+
+      # No secret and no GitHub token in this step (a red check in all 3 runs = exit 1, the job is red; the JSON and `hunted=true` are written even then).
+      - name: Hunt (3x check:full --retry-failed)
+        id: lov
+        if: ${{ steps.skip.outputs.skip != 'true' }}
+        uses: FilHerCZ/tovarna/actions/run-task@v0
+        env:
+          SEMGREP_STRICT: '1'
+        with:
+          task: flake-hunt
+          args: --out
+
+      # actions/upload-artifact v6.0.0 - only the JSON of the result (check names and counts); also after a red hunt, not after a cancel.
+      - name: Upload the result of the hunt
+        if: ${{ !cancelled() && steps.lov.outputs.hunted == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: flake-hunt
+          path: ${{ runner.temp }}/flake-hunt.json
+          retention-days: 7
+          if-no-files-found: error
+
+  report:
+    name: Report of the hunt
+    needs: hunt
+    # The hunt skipped as a whole = nothing to report; skipped because of the captain = nothing to report; otherwise always report (also when the hunt failed).
+    if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.repository == inputs.repo && github.event.repository.full_name == github.repository && github.event.repository.fork == false && github.ref == format('refs/heads/{0}', inputs.default-branch) && needs.hunt.result != 'skipped' && needs.hunt.outputs.skip != 'true' }}
+    # GitHub-hosted on purpose (as upstream): the job holds the notification secrets and runs no project code; the self-hosted runner of the checks never sees them.
+    runs-on: ${{ fromJSON(inputs.runs-on-hosted) }}
+    environment: ${{ inputs.notify-environment }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # The checkout only gives the data of the project (tovarna.config.json: the notify adapter); the script is the one of the pinned tovarna ref; no dependencies are installed.
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: FilHerCZ/tovarna/actions/setup@v0
+
+      # actions/download-artifact v7.0.0 - only when the hunt uploaded it; a missing file is reported by the step below as "the hunt did not finish".
+      - name: Download the result of the hunt
+        if: ${{ needs.hunt.outputs.hunted == 'true' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: flake-hunt
+          path: ${{ runner.temp }}/flake-hunt-in
+
+      - name: Report the result of the hunt
+        if: ${{ !cancelled() }}
+        uses: FilHerCZ/tovarna/actions/run-task@v0
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.NOTIFY_BOT_TOKEN }}
+          FACTORY_EVENT_HMAC: ${{ secrets.EVENT_HMAC }}
+          TELEGRAM_CHAT_ID: ${{ secrets.NOTIFY_CHAT_ID }}
+        with:
+          task: flake-hunt
+          args: --report

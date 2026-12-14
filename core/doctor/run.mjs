@@ -1,0 +1,77 @@
+// core/doctor/run.mjs — `tovarna doctor [--dir P] [--online] [--json]`: reads the project (and, with --online, GitHub by GET) and reports. Writes nothing, anywhere.
+// Exit codes: 0 = no error (warnings are printed), 1 = at least one error, 2 = bad input / the project cannot be read at all.
+import { ghClient } from '#core/github/gh.mjs';
+import { checkApprovalEnvironments, checkDeployFirstRun, checkDeployIdentity, checkDeployPages, checkHosting, checkPagesOnline } from './checks-deploy.mjs';
+import { checkDrift, checkPlaceholders, checkReadable, checkSecretNames } from './checks-config.mjs';
+import { checkDispatchMode } from './checks-dispatch.mjs';
+import { checkDeployCommand } from './checks-deploy-command.mjs';
+import { checkGate } from './checks-gate.mjs';
+import { checkRunners } from './checks-runners.mjs';
+import { checkRepoRef } from './checks-repo-ref.mjs';
+import { checkAppProfile } from './checks-app-profile.mjs';
+import { checkReleaseTimer } from './checks-timer.mjs';
+import { checkSecretRotation } from './checks-secrets.mjs';
+import { checkNotifyWebhook } from './checks-notify.mjs';
+import { checkBuild, loadBuildDiagnose } from './checks-build.mjs';
+import { checkSessionsAgentCli, checkSessionsCodex, checkSessionsCopilot, checkSessionsRoutines } from './checks-sessions.mjs';
+import { runChecklist } from './checklist.mjs';
+import { checkSessionBots } from './checks-session-bots.mjs';
+import { checkAfterMerge, checkEndpoints, checkPins, checkPinsNotVerified, checkPreinstall, checkSelfCheck, checkTapFiles, checkTovarnaPlacement } from './checks-train.mjs';
+import { DEFAULT_LANGUAGE, isLanguage, translator } from '#core/i18n/index.mjs';
+import { collectFacts } from './facts.mjs';
+import { ERROR, INFO, WARN, error, hasErrors, runChecks } from './finding.mjs';
+import { trOf } from './msg.mjs';
+import { onlineChecks, readOnly } from './online.mjs';
+import { gcpOnlineChecks } from './online-gcp.mjs';
+
+/** Offline checks: id -> function. Order = order of the report. */
+export const CHECKS = [
+  ['readable', checkReadable], ['secret-rotation', checkSecretRotation],
+  ['gate', checkGate], ['runners', checkRunners], ['repo-ref', checkRepoRef], ['app-profile', checkAppProfile], ['release-timer', checkReleaseTimer], ['dispatch-mode', checkDispatchMode], ['tap-files', checkTapFiles], ['after-merge', checkAfterMerge], ['tovarna-outside-root', checkTovarnaPlacement], ['tovarna-pin', checkPins], ['tovarna-pin-offline', checkPinsNotVerified],
+  ['endpoints-applicable', checkEndpoints], ['hardcoded-paths', checkSelfCheck], ['preinstall-dir', checkPreinstall],
+  ['deploy-wif', checkDeployIdentity], ['deploy-command', checkDeployCommand], ['deploy-pages', checkDeployPages], ['deploy-first-run', checkDeployFirstRun], ['hosting', checkHosting], ['approval-environment', checkApprovalEnvironments],
+  ['sessions-codex', checkSessionsCodex], ['sessions-routines', checkSessionsRoutines], ['sessions-agent-cli', checkSessionsAgentCli], ['sessions-copilot', checkSessionsCopilot], ['session-bots', checkSessionBots], ['notify-webhook', checkNotifyWebhook], ['build', checkBuild], ['secret-names', checkSecretNames], ['placeholders', checkPlaceholders], ['templates-drift', checkDrift],
+];
+
+/** Text report: one line per finding, a summary line last. */
+export function formatText(findings, tr = trOf()) {
+  const e = findings.filter((f) => f.level === ERROR).length;
+  const w = findings.filter((f) => f.level === WARN).length;
+  const prefix = { [ERROR]: '✗ error', [WARN]: '! warn ', [INFO]: 'i info ' };
+  const lines = findings.map((f) => `${prefix[f.level] ?? prefix[WARN]} [${f.id}] ${f.message}`);
+  lines.push(tr(e + w === 0 ? 'doctor.run.summaryClean' : 'doctor.run.summary', { errors: e, warnings: w }));
+  return lines;
+}
+
+/**
+ * @param {{ dir: string, online?: boolean, json?: boolean, env?: object, client?: object, ref?: string, gcp?: object, fetchImpl?: Function, now?: Date }} o  `client` = a GitHub client, `gcp` = a read-only Google Cloud client { project, region, getJson, readPost } (tests inject fakes)
+ * @returns {Promise<{ code: number, lines: string[], findings?: object[] }>} (`findings` T9c: the structured result, for callers such as the setup wizard)
+ */
+export async function runDoctor({ dir, online = false, checklist = false, json = false, env = process.env, client, ref, gcp, fetchImpl = globalThis.fetch, now }) {
+  let facts;
+  try { facts = collectFacts(dir, { ref, ...(now ? { now } : {}) }); } catch (e) { return { code: 2, lines: [e.message] }; }
+  // T7e: the language of the messages = project.language. A config WITHOUT it keeps what doctor always printed (en) — unlike pickLanguage, which would give such a config `cs`: the
+  // doctor catalog `cs` is new, so "unset = unchanged output" (acceptance of #193) means en here. Decision for Chat: docs/rozhodnuti/T7-jazyky.md §6.
+  const configured = facts.config?.project?.language;
+  facts.lang = isLanguage(configured) ? configured : DEFAULT_LANGUAGE;
+  facts.tr = translator(facts.lang);
+  facts.buildDiagnose = await loadBuildDiagnose(facts.config, undefined, facts.tr); // T5e: the adapter's own offline check (the checks themselves stay pure)
+  facts.env = env; // names of variables are checked against THIS environment (values are never printed)
+  const findings = runChecks(facts.config ? CHECKS : CHECKS.slice(0, 1), facts);
+  if (facts.config && online) {
+    const tokenEnv = facts.config.doctor?.tokenEnv ?? 'GH_TOKEN';
+    let gh = client;
+    if (!gh) {
+      if (!env[tokenEnv]) return { code: 2, lines: [facts.tr('doctor.run.needsToken', { name: tokenEnv })] };
+      try { gh = ghClient({ token: env[tokenEnv], repo: facts.config.project.repo }); } catch (e) { return { code: 2, lines: [e.message] }; }
+    }
+    findings.push(...await onlineChecks(facts, gh));
+    try { findings.push(...await checkPagesOnline(readOnly(gh), facts)); } catch (e) { findings.push(error('online', facts.tr('doctor.online.partFailed', { reason: String(e?.message ?? e).split('\n')[0].slice(0, 160) }))); } // T10d
+    findings.push(...await gcpOnlineChecks(facts, { env, fetchImpl, gcp })); // T4g (#171): READ-ONLY Google Cloud checks (only for the Firebase adapter)
+  }
+  const code = hasErrors(findings) ? 1 : 0;
+  let extra = [];
+  if (checklist && online && facts.config && !json) extra = await runChecklist(facts, client ?? ghClient({ token: env[facts.config.doctor?.tokenEnv ?? 'GH_TOKEN'], repo: facts.config.project.repo })); // T9g: opt-in write of the checklist issue only
+  if (json) return { code, lines: [JSON.stringify({ ok: code === 0, online, errors: findings.filter((f) => f.level === ERROR).length, warnings: findings.filter((f) => f.level === WARN).length, findings }, null, 2)] };
+  return { code, lines: [...formatText(findings, facts.tr), ...extra], findings };
+}

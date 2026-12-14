@@ -1,0 +1,14 @@
+{
+  "note.verdictConflict": "#{n}: protichůdné verdikty k téže hlavě ({logins}); čeká na rozhodnutí (assignee: {assignee})",
+  "note.foreignVerdict": "#{n}: OK od {login} se nepočítá, PR je přiřazeno {assignee}",
+  "account.fullConcurrent": "účet {id}: všechny jeho sessions běží — přeskočen",
+  "account.fullWeekly": "účet {id}: týdenní podíl je vyčerpán — přeskočen",
+  "account.none": "žádný účet s volnou kapacitou — práce čeká",
+  "account.picked": "účet {id}",
+  "person.full": "{key}: {who} už má {n} běžících sessions (strop {cap}) — čeká, ostatní jedou",
+  "riskGuard.comment": "Tenhle krok potřebuje tvoje schválení, protože {why}. Vrátil jsem ho do návrhu (`{navrh}`). Když je to v pořádku, přepni štítek zpátky na `{pripraveno}` — podruhé ho už neměním.",
+  "riskGuard.why.unknown": "nejde spolehlivě poznat, na které soubory sahá",
+  "riskGuard.why.sensitive": "sahá na citlivé cesty {paths}",
+  "riskGuard.why.opus": "sahá na cesty, které smí dělat jen silnější model a člověk ({paths})",
+  "riskGuard.why.content": "mění soubor, který může obsahovat vstupní bod (endpoint)"
+}

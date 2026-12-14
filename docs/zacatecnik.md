@@ -1,0 +1,61 @@
+# Instalace bez terminálu — šablona repa „tovarna-start“ (T10b, #252)
+
+Fáze 1 „instalace jako appka“. Začátečník nemá terminál: klikne **Use this template**, vyplní formulář (3 otázky) a zbytek udělá GitHub Actions přes `actions/setup-ci` (#251). Tahle stránka je pro toho, kdo šablonu **vydává a obnovuje**. Návod pro začátečníka je `README.md` (en) a `README.cs.md` v samotné šabloně (zdroj: `templates/template-repo/`).
+
+## Co je v šabloně a co ne
+
+| Je v šabloně | Proč |
+|---|---|
+| `.github/workflows/*.yml` (volající workflowy začátečnického profilu) | `init` nikdy nepíše do `.github/workflows/` v `--ci` (token workflowu to neumí), takže je musí mít šablona |
+| `.github/workflows/tovarna-bootstrap.yml` | spustí `actions/setup-ci` pro issue z formuláře (`on: issues: opened` + ruční `workflow_dispatch` s číslem issue) |
+| `.github/ISSUE_TEMPLATE/tovarna-start.yml` | formulář „Start the factory“ / „Spustit továrnu“: `issueFormYaml(lang, …)` z #251 zúžený na 3 otázky (jazyk, další schvalovatelé, zkušební issue) |
+| `.github/ISSUE_TEMPLATE/new-idea.yml` | volný text „Co má appka umět?“ (štítek `tovarna:idea`) |
+| `README.md`, `README.cs.md` | 3 kroky, kdo co dělá a proč, omezení fáze 1 |
+
+**Není v šabloně:** `tovarna.config.json`, manifest, routines, pravidla, data (`deploy/*.json`), `package.json`. Závisí na jméně repa nebo na cestě k tovarně (ověřeno vykreslením, viz níže) a stagovaný `init` v `--ci` existující soubor nepřepíše (vidí konflikt), takže je zapíše až bootstrap.
+
+## Proč se workflowy v šabloně shodují s tím, co vykreslí `init`
+
+Bootstrap zapíše config s `workflows.repoRef: "github.repository"` (T10b0, #261; `setup --ci` ho nastavuje vždy: workflowy nepíše, má je šablona). Pak `init` vykreslí `repo:` ve volání reusable workflowů jako `${{ github.repository }}`, takže workflowy neobsahují jméno repa a `tovarna sync --check` po instalaci hlásí 0 změn.
+
+`tovarna template build` to **dokazuje vykreslením**, ne důvěrou: začátečnický profil vykreslí třikrát (jiné repo + owner + cesta k tovarně; druhý jazyk) a do šablony vezme jen workflowy, které jsou ve všech vykresleních stejné. Liší-li se některý, build skončí kódem 1 se jménem souboru a nic nezapíše.
+
+## Vydání a obnova šablony
+
+Předpoklady: repo šablony založí Chat (build žádné repo nevytváří); v jeho Settings je zapnuto **Template repository**.
+
+1. Vyber **tag tovarny**, na který se šablona připne. Musí už existovat v `FilHerCZ/tovarna` (viz [`vydani.md`](vydani.md)) a obsahovat `actions/setup-ci` (#251) a pojistku proti forku (#261), jinak každý workflow nového repa spadne. **Tag `v0.1.0` je starší než oba**, vydej novou verzi.
+2. Naklonuj repo šablony do prázdné složky, smaž vše kromě `.git`.
+3. Z repa tovarny:
+
+   ```bash
+   npm ci
+   npm run template:build -- --out ../tovarna-start --lang en --ref vX.Y.Z   # --ref vynech = verze z package.json
+   ```
+
+   `--out` musí být nová, prázdná složka nebo složka jen s `.git`; nic existujícího se nepřepisuje. Výstup vypíše seznam souborů a upozornění na tag.
+4. V repu šablony zkontroluj `git diff`, commitni a pushni (jen Chat / Filip, ne session).
+
+Každé vydání tovarny (nový tag) = nový build šablony. Už vytvořená repa se tím **nemění** (zkopírovala si soubory v okamžiku „Use this template“).
+
+Jazyk: `--lang` určuje jazyk formuláře (předvybraný jazyk projektu), `README.md` a název formuláře; druhý README je `README.<jiný jazyk>.md`. Jeden běh = jedna šablona; chceš-li dvě repa (en a cs), spusť build dvakrát do dvou složek.
+
+## Kde routines hledají tovarnu (T10i, #280)
+
+Routine běží v cloudové session, která nevidí ani počítač, kde proběhl `init`, ani runner, kde běží `setup --ci`. Proto je u `--sessions claude-routines` výchozí `tovarnaDir` **vždy** `/tmp/tovarna` (jeden zdroj `core/init/tovarna-dir.mjs`), ať `init` běží lokálně nebo v `--ci`; vykreslené routines, hook, nastavení i `tovarna.templates.json` jsou stejné, takže `sync --check` po bootstrapu hlásí 0 rozdílů. Výslovné `--tovarna-dir` má přednost; ostatní druhy sessions mají výchozí cestu k balíčku jako dřív. Už nainstalované projekty se nemění (cestu nesou v `tovarna.templates.json`).
+
+Složku naplní `.claude/hooks/session-start.sh` při startu cloudové session: `git fetch --depth 1` přesně té verze, která je v `.tovarna/manifest.json` (`ref`), z repa, které jmenují nainstalované workflowy (názvy repa se do šablon nepíšou; bez workflowů hook jen varuje). Nikdy z PR ani z pracovní kopie. Když se stažení nepovede, session pokračuje a hook vypíše `WARNING: tovarna (…) could not be fetched`; routine pak spadne na chybějící cestě. Po `sync` na novou verzi si další session stáhne novou verzi sama.
+
+## Omezení fáze 1
+
+- Podporovaný je **Claude (Routines)**. ChatGPT / Codex a GitHub Copilot zatím jen přes klasickou instalaci (`tovarna setup`): jejich workflowy potřebují hodnoty, které začátečník v šabloně ještě nemá, a `--ci` workflowy nepíše.
+- Nasazení (`deploy`) je `none`, notifikace `none`. Cokoli, co mění seznam workflowů, ve formuláři není (jinak by `sync --check` hlásil rozdíl).
+- Formulář „Co má appka umět?“ je napojený na roli **Zadavatel** (T10h, #281): Dispečer pro issue se štítkem `tovarna:idea` (autor v `trust.actors`) spustí roli, ta založí 1–5 malých zadání s `prompt-meta v1` (model Sonnet) a okomentuje nápad lidskou řečí. Riziko A vznikne jako `prompt:pripraveno`, riziko B jako `prompt:navrh` (čeká na schválení člověka štítkem). Nejasný nápad = jedna otázka v komentáři, nic se nezaloží; po odpovědi se role spustí znovu. Role **nemá vlastní Routine**: sdílí ji s Recenzentem A (`sharesWith` v `dispatch.json`, jeden prompt s přepínačem podle čísla v payloadu), takže začátečník dál zakládá 2 Routines. Značky v komentářích: `<!-- tovarna-idea v1 ask|done -->`.
+- Bootstrap spouští issue se štítkem `tovarna:start` **nebo** s titulkem začínajícím `[tovarna:start]` (nové repo ze šablony štítky nemá a GitHub neexistující štítek z formuláře nepřidá). Zbývá ruční `workflow_dispatch` s číslem issue.
+- Aktualizace tovarny v už vytvořeném repu (`tovarna sync`) bez terminálu zatím není.
+
+## Co je ověřeno offline a co jen na živém GitHubu
+
+Offline (testy `core/template/__tests__/`): obsah šablony, workflowy nezávislé na repu a jazyku, YAML a actionlint, žádné tajemství, simulace `setup --ci --from-issue` s falešným `gh` na sestavené šabloně (en i cs, jiné repo) → `sync --check` bez změny, doctor offline bez chyby.
+
+Jen na živém GitHubu (záludnost 29, statické čtení to nerozhodne): (1) že formulář z nového repa spustí bootstrap (štítek, nebo titulek); (2) že `github.event.repository.is_template` je v payloadu `issues` / `workflow_dispatch`; (3) že push z `actions/checkout` s tokenem workflowu projde na repu bez rulesetu; (4) jak GitHub vykreslí formulář. Ověření: vytvořit z šablony testovací repo, vyplnit formulář, vidět komentář se souhrnem a checklist issue.

@@ -1,0 +1,155 @@
+// ui/js/render.js — the pure function `render(status, lang)` -> an HTML string with the three screens (guide, checklist, right now) (T10e, #259).
+// No DOM, no network, no storage: the same file runs in the browser (window.TovarnaRender) and in the tests (CommonJS). Every value from status.json is escaped; a link is shown only when it is plain https.
+// `status` = the document of core/ui/status.mjs (version 1) or null (the page could not read it: the guide is still shown).
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./strings.js'));
+  else root.TovarnaRender = factory(root.TovarnaStrings);
+})(typeof self !== 'undefined' ? self : this, function (S) {
+  var ICON = { auto: '🤖', ai: '🧠', user: '👤', optional: '⚪' };
+  var MARK = { done: '✅', todo: '⬜', unknown: '⚠️', manual: '☑️' };
+  var FLOW = ['idea', 'ai', 'check', 'preview'];
+
+  function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  /** Plain https link without credentials, or ''. */
+  function safeUrl(u) {
+    if (typeof u !== 'string' || u.length > 300 || !/^https:\/\/[^\s"'<>\\]+$/.test(u) || /^https:\/\/[^/]*@/.test(u)) return '';
+    return u;
+  }
+  function tr(lang, key, vars) {
+    var dict = S[lang] || S.en;
+    var text = dict[key] != null ? dict[key] : (S.en[key] != null ? S.en[key] : key);
+    return String(text).replace(/\{(\w+)\}/g, function (m, k) { return vars && vars[k] != null ? String(vars[k]) : m; });
+  }
+  function pick(texts, lang) { return (texts && (texts[lang] || texts.en)) || {}; }
+  function link(url, label, cls) {
+    var u = safeUrl(url);
+    return u ? '<a class="' + cls + '" href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">' + esc(label) + '</a>' : '';
+  }
+
+  function guide(lang) {
+    var T = function (k, v) { return esc(tr(lang, k, v)); };
+    var flow = FLOW.map(function (id, i) {
+      return '<li class="node n' + i + '"><span class="dot" aria-hidden="true"></span><strong>' + T('flow.' + id) + '</strong><small>' + T('flow.' + id + 'Why') + '</small></li>';
+    }).join('');
+    var who = ['auto', 'ai', 'user'].map(function (w) {
+      return '<li class="who who-' + w + '"><span class="icon" aria-hidden="true">' + ICON[w] + '</span><div><strong>' + T('who.' + w) + '</strong><p>' + T('who.' + w + '.why') + '</p></div></li>';
+    }).join('');
+    return '<section id="screen-guide" class="screen" data-screen="guide"><h2>' + T('guide.heading') + '</h2><p class="lead">' + T('guide.intro') + '</p>' +
+      '<h3>' + T('guide.flowHeading') + '</h3><ol class="flow">' + flow + '</ol>' +
+      '<h3>' + T('guide.whoHeading') + '</h3><ul class="whos">' + who + '</ul></section>';
+  }
+
+  function row(item, lang) {
+    var x = pick(item.text, lang);
+    var state = item.optional && item.state !== 'done' ? 'optional' : item.state;
+    var mark = item.optional && item.state !== 'done' ? ICON.optional : (MARK[item.state] || MARK.unknown);
+    var note = item.state === 'unknown' && !item.optional ? '<span class="note">' + esc(tr(lang, 'checklist.unknown')) + '</span>' : item.state === 'manual' ? '<span class="note">' + esc(tr(lang, 'checklist.manual')) + '</span>' : '';
+    var mins = item.minutes ? '<span class="mins">' + esc(tr(lang, 'checklist.minutes', { n: item.minutes })) + '</span>' : '';
+    var button = item.state !== 'done' && item.state !== 'manual' ? link(item.url, tr(lang, 'checklist.doNow'), 'button') : '';
+    var extra = item.state !== 'done' && item.state !== 'manual' ? link(item.extraUrl, tr(lang, 'checklist.extra'), 'button alt') : ''; // T10l: the second link (Routines package)
+    var why = item.optional && x.risk ? x.risk : x.why;
+    return '<li class="item state-' + esc(state) + ' who-' + esc(item.who) + '"><span class="mark" aria-hidden="true">' + mark + '</span><div class="body"><strong>' + esc(x.what) + '</strong> ' + note +
+      '<p>' + esc(why) + '</p><div class="meta"><span class="who-tag">' + (ICON[item.optional ? 'optional' : item.who] || '') + '</span>' + mins + button + extra + '</div></div></li>';
+  }
+
+  function checklist(status, lang) {
+    var head = '<section id="screen-checklist" class="screen" data-screen="checklist"><h2>' + esc(tr(lang, 'checklist.heading')) + '</h2>';
+    if (!status) return head + none(lang, null) + '</section>';
+    var p = status.progress;
+    var pct = p.total ? Math.round((100 * p.done) / p.total) : 0;
+    var counted = status.items.filter(function (i) { return !i.optional; });
+    var optional = status.items.filter(function (i) { return i.optional; });
+    var out = head + '<p class="progress-line"><strong>' + esc(tr(lang, 'checklist.progress', { done: p.done, total: p.total })) + '</strong>' + (p.total && p.done === p.total ? ' · ' + esc(tr(lang, 'checklist.allDone')) : '') + '</p>' +
+      '<progress class="bar" max="100" value="' + pct + '">' + pct + '%</progress>';
+    out += '<ul class="items">' + counted.map(function (i) { return row(i, lang); }).join('') + '</ul>';
+    if (optional.length) out += '<h3>' + esc(ICON.optional + ' ' + tr(lang, 'checklist.optionalHeading')) + '</h3><p class="muted">' + esc(tr(lang, 'checklist.optionalNote')) + '</p><ul class="items optional">' + optional.map(function (i) { return row(i, lang); }).join('') + '</ul>';
+    return out + '</section>';
+  }
+
+  function when(iso, lang) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+  }
+
+  /** The "AI" card (T12d, #268): the sentence of the factory about the limit + a link to the usage page of the person's plan. Older documents have no `ai`: no card. */
+  function ai(status, lang) {
+    var a = status && status.ai;
+    if (!a || ['running', 'resting', 'token', 'unknown'].indexOf(a.state) < 0) return '';
+    var text = pick(a.text, lang).text || '';
+    var l = [a.state === 'unknown' ? link(a.actionsUrl, tr(lang, 'ai.actions'), 'plain') : '', link(a.url, tr(lang, 'ai.limits'), 'plain')].filter(Boolean).join(' · ');
+    return '<div class="card ai ai-' + esc(a.state) + '" id="ai"><h3>' + esc(tr(lang, 'ai.heading')) + '</h3><p><span aria-hidden="true">' + (a.state === 'running' ? '🟢' : a.state === 'resting' ? '😴' : a.state === 'unknown' ? '❔' : '🔑') + '</span> <strong>' + esc(text) + '</strong></p>' + (l ? '<p class="muted">' + l + '</p>' : '') + '</div>';
+  }
+
+  /** T14l (#341): the card "Don't know what to build?" - only a link to the advisor prompt (status.json carries it only while the profile is undecided). Older documents have no `advisor`: no card. */
+  function advisor(status, lang) {
+    var b = status && status.advisor && link(status.advisor.url, tr(lang, 'advisor.open'), 'button');
+    if (!b) return '';
+    return '<div class="card" id="advisor"><h3>' + esc(tr(lang, 'advisor.heading')) + '</h3><p>' + esc(tr(lang, 'advisor.text')) + '</p><div class="app">' + b + '</div></div>';
+  }
+
+  function now(status, lang) {
+    var head = '<section id="screen-now" class="screen" data-screen="now"><h2>' + esc(tr(lang, 'now.heading')) + '</h2>';
+    if (!status) return head + none(lang, null) + '</section>';
+    var app = safeUrl(status.app && status.app.url);
+    var out = head + ai(status, lang) + '<div class="app">' + (app ? link(app, tr(lang, 'now.openApp'), 'button big') : '<p class="muted">' + esc(tr(lang, 'now.noApp')) + '</p>') + '</div>' + advisor(status, lang);
+    if (!status.activity.length) out += '<p class="empty">' + esc(tr(lang, 'now.empty')) + '</p>';
+    else out += '<ul class="activity">' + status.activity.map(function (a) {
+      var text = pick(a.text, lang).text || '';
+      var l = safeUrl(a.url);
+      return '<li class="act act-' + esc(a.status) + '"><span class="kind">' + esc(tr(lang, 'now.' + (a.kind === 'pr' ? 'pr' : 'issue'))) + ' #' + esc(a.number) + '</span> ' + (l ? '<a href="' + esc(l) + '" target="_blank" rel="noopener noreferrer">' + esc(text) + '</a>' : esc(text)) + '</li>';
+    }).join('') + '</ul>';
+    return out + '<p class="muted stamp">' + esc(tr(lang, 'now.updated', { when: when(status.generatedAt, lang) })) + ' · ' + esc(tr(lang, 'now.source.' + (status.source === 'local' ? 'local' : 'workflow'))) + '</p></section>';
+  }
+
+  function field(role, kind, label) {
+    var type = kind === 'token' ? 'password' : 'text';
+    return '<label class="field"><span>' + esc(label) + '</span><input type="' + type + '" data-composer="' + kind + '" data-role="' + esc(role) + '" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><small class="err" role="alert" data-err="' + esc(role) + '-' + kind + '"></small></label>';
+  }
+  /** The secret composer: empty fields, filled in by the person in the browser (composer.js). Only the NAMES of the variables come from status.json. */
+  function secret(status, lang) {
+    var head = '<section id="screen-secret" class="screen" data-screen="secret"><h2>' + esc(tr(lang, 'secret.heading')) + '</h2>';
+    var sec = status && status.secrets;
+    var roles = sec && Array.isArray(sec.roles) ? sec.roles.filter(function (r) { return r && /^[a-z][a-z0-9-]{0,39}$/.test(r.role) && /^[A-Z][A-Z0-9_]{0,63}$/.test(r.idName) && /^[A-Z][A-Z0-9_]{0,63}$/.test(r.tokenName); }) : [];
+    if (!sec || !roles.length || !/^[A-Z][A-Z0-9_]{0,63}$/.test(sec.name)) return head + '<p class="empty">' + esc(tr(lang, 'secret.none')) + '</p></section>';
+    var rows = roles.map(function (r) {
+      return '<fieldset class="role"><legend>' + esc(tr(lang, 'secret.role', { role: r.role })) + '</legend>' + field(r.role, 'id', tr(lang, 'secret.idLabel', { name: r.idName })) + field(r.role, 'token', tr(lang, 'secret.tokenLabel', { name: r.tokenName })) + '</fieldset>';
+    }).join('');
+    return head + '<p class="lead">' + esc(tr(lang, 'secret.intro', { name: sec.name })) + '</p><p class="privacy">🔒 ' + esc(tr(lang, 'secret.privacy')) + '</p>' +
+      '<div class="composer" data-composer-box data-name="' + esc(sec.name) + '" data-lang="' + esc(lang) + '" data-roles="' + esc(JSON.stringify(roles)) + '">' + rows +
+      '<label class="field"><span>' + esc(tr(lang, 'secret.outLabel', { name: sec.name })) + '</span><textarea data-composer-out readonly rows="' + (roles.length * 2 + 1) + '" autocomplete="off" spellcheck="false"></textarea></label>' +
+      '<p class="muted">' + esc(tr(lang, 'secret.replace')) + '</p><p class="msg" role="status" data-composer-msg>' + esc(tr(lang, 'secret.ready', { n: 0, total: roles.length })) + '</p>' +
+      '<div class="meta"><button type="button" class="button" data-composer-copy disabled>' + esc(tr(lang, 'secret.copy')) + '</button>' + link(sec.url, tr(lang, 'secret.open'), 'button alt') + '</div></div></section>';
+  }
+
+  /** "Undo the last change" (T12b): only a LINK to the run page of the workflow on GitHub (the GitHub UI asks for the login); the page holds no token and sends nothing. Older documents have no `undo`: no card. */
+  function undo(status, lang) {
+    var T = function (k) { return esc(tr(lang, k)); };
+    var b = status && status.undo && link(status.undo.url, tr(lang, 'undo.open'), 'button');
+    if (!b) return '';
+    return '<div class="card" id="undo"><h3>' + T('undo.heading') + '</h3><p>' + T('undo.intro') + '</p><p>' + T('undo.what') + '</p><p class="muted">' + T('undo.how') + '</p><div class="app">' + b + '</div><p class="muted">' + T('undo.note') + '</p></div>';
+  }
+
+  /** Help button + the card of costs. Links are the ones of status.json (plain https only). */
+  function help(status, lang) {
+    var T = function (k) { return esc(tr(lang, k)); };
+    var h = status && status.help && link(status.help.url, tr(lang, 'help.open'), 'button big');
+    var c = status && status.costs || {};
+    var links = [link(c.github, tr(lang, 'cost.linkGithub'), 'plain'), link(c.claude, tr(lang, 'cost.linkClaude'), 'plain')].filter(Boolean).join(' · ');
+    return '<section id="screen-help" class="screen" data-screen="help"><h2>' + T('help.heading') + '</h2><p class="lead">' + T('help.intro') + '</p>' +
+      '<div class="app">' + (h || '') + '</div><p class="muted">' + T('help.warn') + '</p>' + undo(status, lang) +
+      '<div class="card" id="costs"><h3>' + T('cost.heading') + '</h3><ul><li>' + T('cost.github') + '</li><li>' + T('cost.claude') + '</li><li>' + T('cost.public') + '</li></ul><p class="muted">' + T('cost.noPrices') + ' ' + links + '</p></div></section>';
+  }
+
+  function none(lang, problem) {
+    return '<div class="none"><strong>' + esc(tr(lang, 'none.heading')) + '</strong><p>' + esc(tr(lang, problem === 'gh' ? 'none.gh' : 'none.body')) + '</p></div>';
+  }
+
+  /** @param {object|null} status document version 1 (validated by the caller) @param {'en'|'cs'|'de'} lang @param {{ problem?: 'gh' }} [o] */
+  function render(status, lang, o) {
+    var L = lang === 'cs' || lang === 'de' ? lang : 'en';
+    var s = status && status.v === 1 && Array.isArray(status.items) && Array.isArray(status.activity) && status.progress ? status : null; // an older document (no secrets / help / costs) is still drawn
+    return guide(L) + checklist(s, L) + now(s, L) + secret(s, L) + help(s, L) + (o && o.problem === 'gh' ? '<div class="problem">' + none(L, 'gh') + '</div>' : '');
+  }
+  return { render: render, esc: esc, safeUrl: safeUrl, tr: tr };
+});

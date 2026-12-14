@@ -1,0 +1,184 @@
+// scripts/release/publish-public.mjs — T11a (issue #262): a clean, history-free snapshot of a tovarna release for the PUBLIC repo.
+//   node scripts/release/publish-public.mjs --tag vX.Y.Z --out <dir> --notes <file> [--from <commit>] [--repo owner/name] [--dry-run] [--verify]
+// It builds the snapshot (one commit "tovarna vX.Y.Z" + tags vX.Y.Z and vX) and PRINTS the push / release commands. It never pushes, never creates a repo or a Release.
+// Mandatory checks first (any finding = exit 1, output has places only, never values): secret scan, forbidden text, no import/, coupling gate, the "Pro uživatele" section.
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { scanTree, formatFindings } from '#core/security/secret-scan.mjs';
+import { TOVARNA_FIXTURES } from '#core/security/secrets.mjs';
+import { cleanGitEnv } from '#core/findings/lib/clean-git-env.mjs';
+import { hasUserSection, tagsOf } from './plan.mjs';
+
+const ROOT = resolve(import.meta.dirname, '..', '..');
+export const PUBLIC_REPO = 'FilHerCZ/tovarna';
+/** Text that must not appear in a public snapshot (names of the private upstream project). */
+export const FORBIDDEN_TEXT = /partner-?mood/i;
+/** Files that may name the origin (attribution). Empty on purpose: the snapshot names it nowhere; Filip decides about additions. */
+export const ALLOWED_ORIGIN_FILES = [];
+/** Development material left out of the public snapshot (one source of truth, read from the exported tree). */
+export const EXCLUDE_FILE = 'scripts/release/publish-exclude.txt';
+export const COMMIT_AUTHOR = { name: 'tovarna', email: 'tovarna@users.noreply.github.com' };
+/** The same two synthetic redaction probes the repo's own "real tree is clean" test relieves (fingerprints, never values). */
+export const SECRET_ALLOWLIST = ['github#5669d8f4a829', 'private-key#3021d90eb943'].map((x) => ({ file: 'adapters/deploy-firebase/__tests__/redact.test.mjs', type: x.split('#')[0], fingerprint: x.split('#')[1], reason: 'synthetic redaction probe of the deploy adapter tests' }));
+const MAX_TEXT_BYTES = 2 * 1024 * 1024;
+
+const git = (cwd, args, env = {}) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...cleanGitEnv(), ...env }, timeout: 60000 }).trim();
+
+function walk(dir, base = dir, out = []) {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.name === '.git' && dir === base) continue;
+    const p = join(dir, e.name);
+    if (e.isDirectory()) walk(p, base, out); else out.push(relative(base, p).split('\\').join('/'));
+  }
+  return out.sort();
+}
+
+/** Findings = places only: `file` or `file:line`. A file that names the origin outside the allowed list is a finding, also by its path. */
+export function forbiddenTextFindings(dir, allowed = ALLOWED_ORIGIN_FILES) {
+  const out = [];
+  for (const file of walk(dir)) {
+    if (allowed.includes(file)) continue;
+    if (FORBIDDEN_TEXT.test(file)) out.push(file);
+    const abs = join(dir, file);
+    if (statSync(abs).size > MAX_TEXT_BYTES) continue;
+    const lines = readFileSync(abs, 'latin1').split('\n');
+    lines.forEach((l, i) => { if (FORBIDDEN_TEXT.test(l)) out.push(`${file}:${i + 1}`); });
+  }
+  return out;
+}
+
+/** Parses the exclude list into RegExps over relative paths. */
+export function excludePatterns(text) {
+  return text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((p) => {
+    const body = p.replace(/\/$/, '').replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\u0000/g, '.*');
+    return new RegExp(`^${body}${p.endsWith('/') ? '(/.*)?' : ''}$`);
+  });
+}
+
+/** Deletes the excluded files from the snapshot dir (and empty directories left behind); returns the removed paths. */
+export function applyExcludes(dir, text = existsSync(join(dir, EXCLUDE_FILE)) ? readFileSync(join(dir, EXCLUDE_FILE), 'utf8') : '') {
+  const pats = excludePatterns(text);
+  const removed = walk(dir).filter((f) => pats.some((re) => re.test(f)));
+  for (const f of removed) rmSync(join(dir, f), { force: true });
+  const prune = (d) => { for (const e of readdirSync(d, { withFileTypes: true })) if (e.isDirectory() && e.name !== '.git') { prune(join(d, e.name)); if (!readdirSync(join(d, e.name)).length) rmSync(join(d, e.name), { recursive: true }); } };
+  prune(dir);
+  return removed;
+}
+
+/** `--verify`: the snapshot must install and pass its own tests (some of them need a git work tree, so it is one while the tests run).
+ *  `steps` is injectable for tests. node_modules and the temporary .git are removed afterwards, so they never reach the published tree. @returns {string[]} problems */
+export function verifySnapshot(dir, steps = [['npm', ['ci']], ['npm', ['test']]]) {
+  const hadGit = existsSync(join(dir, '.git'));
+  const run = (cmd, args) => execFileSync(cmd, args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024, timeout: 30 * 60 * 1000, env: cleanGitEnv() });
+  try {
+    if (!hadGit) { git(dir, ['init', '-q', '-b', 'main']); const who = { GIT_AUTHOR_NAME: 'verify', GIT_AUTHOR_EMAIL: 'v@v', GIT_COMMITTER_NAME: 'verify', GIT_COMMITTER_EMAIL: 'v@v' }; git(dir, ['add', '-A']); git(dir, ['-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'verify'], who); }
+    for (const [cmd, args] of steps) {
+      try { run(cmd, args); } catch (e) {
+        return [`verify: \`${cmd} ${args.join(' ')}\` failed in the snapshot (exit ${e.status ?? 'timeout'})\n${String(e.stdout ?? '').split('\n').filter((l) => /^(not ok|# (fail|pass))/.test(l)).slice(0, 20).join('\n')}`];
+      }
+    }
+    return [];
+  } finally {
+    rmSync(join(dir, 'node_modules'), { recursive: true, force: true });
+    if (!hadGit) rmSync(join(dir, '.git'), { recursive: true, force: true });
+  }
+}
+
+/** `coupling-check` commands of the repo's own CI (one source of truth), as argument lists. */
+export function couplingCommands(dir) {
+  const ci = join(dir, '.github/workflows/ci.yml');
+  if (!existsSync(ci)) return [];
+  return readFileSync(ci, 'utf8').split('\n').map((l) => /run:\s*node\s+(scripts\/coupling\/coupling-check\.mjs\s.*)$/.exec(l)?.[1]?.trim().split(/\s+/)).filter(Boolean);
+}
+
+/** @returns {string[]} problems (empty = the snapshot may be published). `skip` is for tests only. */
+export function runChecks(dir, { skip = [] } = {}) {
+  const problems = [];
+  if (existsSync(join(dir, 'import'))) problems.push('import/ is present in the snapshot');
+  if (!skip.includes('secrets')) {
+    const { findings, files, unused } = scanTree(dir, SECRET_ALLOWLIST.filter((a) => existsSync(join(dir, a.file))), TOVARNA_FIXTURES);
+    if (unused.length) problems.push(`secret allowlist entry relieved nothing: ${unused.join(', ')}`);
+    if (files === 0) problems.push('secret scan read no file');
+    if (findings.length) problems.push(`secret scan: ${findings.length} suspected keys (values not printed)\n${formatFindings(findings)}`);
+  }
+  const bad = forbiddenTextFindings(dir);
+  if (bad.length) problems.push(`forbidden text (names of the private upstream) outside ${ALLOWED_ORIGIN_FILES.join(', ')}: ${bad.length} places\n${bad.map((b) => `  ${b}`).join('\n')}`);
+  if (!skip.includes('coupling')) {
+    const cmds = couplingCommands(dir);
+    if (!cmds.length) problems.push('no coupling-check command found in .github/workflows/ci.yml (the gate cannot run)');
+    for (const args of cmds) {
+      try { execFileSync('node', args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000 }); } catch { problems.push(`coupling-check failed: ${args.slice(1).join(' ')}`); }
+    }
+  }
+  return problems;
+}
+
+/** Extracts the tracked files of `ref` into the new/empty `out` (no .git, so no history). */
+export function exportTree(ref, out) {
+  if (existsSync(out) && readdirSync(out).length) throw new Error(`--out ${out} is not empty`);
+  mkdirSync(out, { recursive: true });
+  const tar = execFileSync('git', ['archive', '--format=tar', ref], { cwd: ROOT, maxBuffer: 512 * 1024 * 1024, env: cleanGitEnv() });
+  execFileSync('tar', ['-x', '-C', out], { input: tar });
+}
+
+/** One commit "tovarna vX.Y.Z" (date = date of the source commit, so the snapshot is reproducible) + tags vX.Y.Z and vX. */
+export function makeSnapshotRepo(dir, version, date) {
+  const env = { GIT_AUTHOR_NAME: COMMIT_AUTHOR.name, GIT_AUTHOR_EMAIL: COMMIT_AUTHOR.email, GIT_COMMITTER_NAME: COMMIT_AUTHOR.name, GIT_COMMITTER_EMAIL: COMMIT_AUTHOR.email, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
+  const { tag, major } = tagsOf(version);
+  git(dir, ['init', '-q', '-b', 'main']);
+  git(dir, ['add', '-A'], env);
+  git(dir, ['commit', '-q', '-m', `tovarna ${tag}`], env);
+  git(dir, ['tag', '-a', tag, '-m', `tovarna ${version}`], env);
+  git(dir, ['tag', '-a', major, '-m', `tovarna ${major} -> ${version}`], env);
+  return git(dir, ['rev-parse', 'HEAD']);
+}
+
+/** The commands for the owner (printed, never run). The release is created AFTER the tag is pushed. */
+export function pushCommands({ out, tag, major, repo, notes }) {
+  return [
+    `cd ${out}`,
+    `git remote add origin https://github.com/${repo}.git`,
+    'git push --force origin main',
+    `git push origin ${tag}`,
+    `git push --force origin ${major}`,
+    `gh release create ${tag} --repo ${repo} --title "tovarna ${tag}" --notes-file ${notes} --latest --verify-tag`,
+  ];
+}
+
+export function main(argv = process.argv.slice(2), log = console.log, err = console.error, opts = {}) {
+  const { values: v } = parseArgs({ args: argv, options: { tag: { type: 'string' }, out: { type: 'string' }, notes: { type: 'string' }, from: { type: 'string' }, repo: { type: 'string', default: PUBLIC_REPO }, 'dry-run': { type: 'boolean', default: false }, verify: { type: 'boolean', default: false } } });
+  const version = /^v(\d+\.\d+\.\d+)$/.exec(v.tag ?? '')?.[1];
+  if (!version) { err('✗ --tag vX.Y.Z is required'); return 1; }
+  if (!v['dry-run'] && !v.out) { err('✗ --out <dir> is required (or --dry-run)'); return 1; }
+  if (!v.notes || !existsSync(v.notes)) { err('✗ --notes <file> (text of the GitHub Release) is required'); return 1; }
+  if (!hasUserSection(readFileSync(v.notes, 'utf8'))) { err('✗ release notes have no "## Pro uživatele" (or "## For users") section'); return 1; }
+  const ref = v.from ?? v.tag;
+  let sha;
+  try { sha = git(ROOT, ['rev-parse', '--verify', `${ref}^{commit}`]); } catch { err(`✗ ${ref} is not a commit or tag of this repository (use --from <commit> before the tag exists)`); return 1; }
+  const dir = v['dry-run'] ? mkdtempSync(join(tmpdir(), 'tovarna-public-')) : resolve(v.out);
+  try {
+    exportTree(sha, dir);
+    const removed = applyExcludes(dir);
+    log(`✓ ${removed.length} development files left out of the snapshot (${EXCLUDE_FILE})`);
+    const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+    const problems = runChecks(dir, opts);
+    if (v.verify && !problems.length) problems.push(...verifySnapshot(dir, opts.verifySteps));
+    if (pkg.version !== version) problems.push(`package.json version ${pkg.version} differs from ${v.tag}`);
+    if (problems.length) { for (const p of problems) err(`✗ ${p}`); if (!v['dry-run']) rmSync(dir, { recursive: true, force: true }); return 1; }
+    log(`✓ checks passed for ${v.tag} (commit ${sha.slice(0, 12)})`);
+    if (v['dry-run']) { log('dry-run: nothing was created.'); return 0; }
+    const date = git(ROOT, ['show', '-s', '--format=%cI', sha]);
+    log(`✓ snapshot: ${dir} (commit ${makeSnapshotRepo(dir, version, date).slice(0, 12)}, tags ${v.tag}, v${version.split('.')[0]})`);
+    log('\nCommands (run them yourself after the owner approves; this script pushes nothing):');
+    const { tag, major } = tagsOf(version);
+    for (const c of pushCommands({ out: dir, tag, major, repo: v.repo, notes: resolve(v.notes) })) log(`  ${c}`);
+    return 0;
+  } finally {
+    if (v['dry-run']) rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) process.exitCode = main();

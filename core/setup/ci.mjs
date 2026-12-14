@@ -1,0 +1,162 @@
+// core/setup/ci.mjs — `tovarna setup --ci --from-issue N`: the installation without a terminal, inside GitHub Actions with `GITHUB_TOKEN` (T10a, issue #251).
+// Flow: read the form issue -> parse its answers (issue-form.mjs) -> the SAME wizard (`runSetup`, no questions, `--yes` implied) with the steps of ci-steps.mjs
+//       -> a comment with the summary (🤖 / 🧠 / 👤 overview) on the issue -> close the issue when nothing failed.
+// Rules: secrets are never read or written; `.github/workflows/` is never written (init runs in a throw-away copy and only its other files are carried over); the token is never printed.
+// Exit codes as `setup`: 0 ok, 1 init conflict, 2 bad input (nothing was changed), 3 a step failed (the rest ran).
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join, relative, sep } from 'node:path';
+import { runInit } from '#core/init/init.mjs';
+import { CLOUD_TOVARNA_DIR } from '#core/init/tovarna-dir.mjs';
+import { runDoctor } from '#core/doctor/run.mjs';
+import { realRoot, stateOf, writeSafe } from '#core/init/fs-safe.mjs';
+import { t } from '#core/i18n/index.mjs';
+import { normalizeAnswers } from './answers.mjs';
+import { parseIssueForm } from './issue-form.mjs';
+import { overviewMarkdown } from './overview.mjs';
+import { itemText } from './checklist.mjs';
+import { dashboardUrl } from '#core/ui/status.mjs';
+import { BEGINNER } from '#core/template/profile.mjs';
+import { STARTER_LOCK, STARTER_PACKAGE, planStarterWrites } from '#core/template/starter-web.mjs';
+import { advisorErrorsComment, advisorOutcome, advisorSummaryLines, createFirstWin, firstWinLines, starterLines, writeAppSection } from '#core/template/advisor.mjs';
+import { SETUP_FILE, runRoutines } from './routines-run.mjs';
+import { runSetup, setupContext } from './run.mjs';
+import { ghApi, realExec } from './steps/exec.mjs';
+import { CI_STEPS, assertNoWorkflowWrites, isWorkflowPath } from './steps/ci-steps.mjs';
+
+/** Who may start an installation by an issue (`author_association` of GitHub): the people who can already write to the repository. */
+export const CI_ASSOCIATIONS = Object.freeze(['OWNER', 'MEMBER', 'COLLABORATOR']);
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const STATUS_MARK = Object.freeze({ done: '✅', nochange: '➖', manual: '⚠️', failed: '❌', skipped: '⏭️' });
+/** `workflows.repoRef` of every `--ci` installation: workflows are never written by it, the template repository has them (rendered with this value). */
+export const CI_REPO_REF = 'github.repository';
+const COMMENT_MAX = 60000; // GitHub allows 65 536 characters in a comment
+
+/** Text with the value of the token removed (the token is in the environment of the job, never in anything we print). */
+export const redactToken = (text, token) => (token ? String(text).replaceAll(token, '[redacted]') : String(text));
+
+/** What `init` may not copy into a staging directory: the repository metadata, dependencies, and the workflows (the template already has them). */
+const skipInStaging = (rel) => rel === '.git' || rel.startsWith(`.git${sep}`) || rel === 'node_modules' || rel.startsWith(`node_modules${sep}`) || isWorkflowPath(rel.split(sep).join('/'));
+
+/**
+ * `init` for `--ci`: it runs in a throw-away copy of the project (without `.github/workflows/`), then every file it wrote that is NOT a workflow and is not in the project yet is carried over.
+ * Existing files stay as they are (the template's own); a workflow the init would write is skipped and named in the output. A path that is a workflow is refused by the hard check before any write.
+ * @returns {{ code: number, lines: string[], files?: string[] }} the shape of `runInit`
+ */
+export function stagedInit(opts) {
+  const root = opts.dir;
+  const tr = (k, v) => t(k, v, 'en');
+  const stage = mkdtempSync(join(tmpdir(), 'tovarna-ci-init-'));
+  try {
+    cpSync(root, stage, { recursive: true, filter: (src) => !skipInStaging(relative(root, src)) });
+    // The template repository carries the workflows and they name no repository (`workflows.repoRef`, T10b #252): the config must say so, or `sync --check` would see a drift in every workflow.
+    // `tovarnaDir`: the path of the action on the runner is useless to a cloud Routine (T10i #280): the routines name the fixed cloud path the session hook fills.
+    const { app, appName, lockfile, ...initOpts } = opts; // T14c (#317): `app` = the `app` section of the config from the advisor result (never an option of `init`); T14l (#341): `appName` / `lockfile` belong to the starter
+    const r = runInit({ tovarnaDir: CLOUD_TOVARNA_DIR, ...initOpts, dir: stage, repoRef: CI_REPO_REF });
+    const lines = r.lines.map((l) => l.split(stage).join(root));
+    if (r.code !== 0) return { ...r, lines };
+    if (app) { try { writeAppSection(stage, app); lines.push(`ci: app.profile = ${app.profile}${app.undecided ? ' (undecided)' : ''} written to the config`); } catch (e) { return { code: 2, lines: [...lines, `setup --ci: the profile was not written (${String(e.message).split('\n')[0].slice(0, 200)})`] }; } }
+    const copied = [];
+    const skippedWorkflows = (r.files ?? []).filter(isWorkflowPath);
+    // T14l (#341): the starter of the profile goes in next to the init files, never over a file that is there. Its package.json (+ lockfile) replaces the placeholder one of `init` (a placeholder would build nothing).
+    const starter = planStarterWrites({ root, profile: app?.profile, appName, ...(lockfile ? { lockfile } : {}) });
+    const ownPackage = starter.files.has(STARTER_PACKAGE);
+    const wanted = (r.files ?? []).filter((f) => !isWorkflowPath(f) && !(ownPackage && (f === STARTER_PACKAGE || f === STARTER_LOCK)));
+    assertNoWorkflowWrites(wanted, tr); // the hard check again on the list that is really written
+    for (const rel of wanted) {
+      if (stateOf(root, rel) !== 'missing') continue; // already there (the template's file): never overwritten
+      writeSafe(root, rel, readFileSync(join(stage, rel), 'utf8'), { mode: statSync(join(stage, rel)).mode & 0o777 });
+      copied.push(rel);
+    }
+    for (const [rel, f] of starter.files) { writeSafe(root, rel, f.data, { mode: f.mode }); copied.push(rel); }
+    if (starter.files.size) lines.push(`ci: starter web app written (${starter.files.size} files)`);
+    if (starter.skipped.length) lines.push(`ci: starter files kept as they are (they differ): ${starter.skipped.join(', ')}`);
+    if (starter.status === 'failed') lines.push(`ci: starter not written (the lockfile could not be made: ${starter.detail})`);
+    // T10j (#284): the Routines package for a beginner without a terminal (names of variables only, no secret): written into the same list of files, so it is committed with the rest
+    if (opts.sessions === 'claude-routines' && stateOf(root, SETUP_FILE) === 'missing') {
+      const pack = runRoutines({ dir: root, write: true });
+      if (pack.code === 0) copied.push(SETUP_FILE); else lines.push(`ci: ${SETUP_FILE} not written (${pack.lines[0] ?? 'unknown'})`);
+    }
+    if (skippedWorkflows.length) lines.push(`ci: not written (workflows are never written in --ci, the template has them): ${skippedWorkflows.join(', ')}`);
+    return { ...r, lines, files: copied, starter: { status: starter.status, written: starter.files.size, skipped: starter.skipped, detail: starter.detail, profile: app?.profile ?? 'web-pwa' } };
+  } finally { rmSync(stage, { recursive: true, force: true }); }
+}
+
+/** The markdown comment of the result. @param {{ r: object, a: object, lang: string, repo: string }} o */
+export function ciSummary({ r, a, lang, repo }) {
+  const T = (k, v) => t(`setup.ci.${k}`, v, lang);
+  const results = r.results ?? [];
+  const failed = results.filter((x) => x.status === 'failed').length;
+  const out = [`## 🏭 ${T('title')}`, ''];
+  if (r.code === 0) out.push(T('done'));
+  else if (r.code === 3) out.push(T('partial', { failed }));
+  else out.push(T('stopped', { detail: String(r.detail ?? r.lines?.at(-1) ?? '').slice(0, 600) }));
+  if (results.length) {
+    out.push('', `### ${T('stepsHeader')}`, '');
+    for (const x of results) out.push(`- ${STATUS_MARK[x.status] ?? '•'} ${itemText({ id: `step-${x.id}` }, lang).what} — ${T(`status.${x.status}`)}`);
+  }
+  if (r.prUrl) out.push('', T('pr', { url: r.prUrl }));
+  if (r.stepManual?.length) out.push('', T('manualHeader'), '', ...r.stepManual.map((m, i) => `${i + 1}. ${m}`));
+  if (r.stepOptional?.length) out.push('', T('optionalHeader'), '', ...r.stepOptional.map((m) => `- ⚪ ${m}`)); // T10j (#284): not steps, nothing is waiting for them
+  if (r.checklist) out.push('', T('checklist', { url: r.checklist }));
+  if (dashboardUrl(repo)) out.push('', T('dashboard', { url: dashboardUrl(repo) })); // T10e (#259): the dashboard of the beginner
+  if (a) out.push('', ...overviewMarkdown({ repo, sessions: a.sessions, deploy: a.deploy, notify: a.notify, run: a.run, trialIssue: a.trialIssue, beginner: true }, lang));
+  return out.join('\n');
+}
+
+/** Writes the markdown to `$GITHUB_OUTPUT` as the multi-line output `summary` and to `$GITHUB_STEP_SUMMARY` (each only when the runner provides the file). */
+export function writeActionOutputs(env, summary) {
+  if (env.GITHUB_OUTPUT) { const d = `ghadelimiter_${randomUUID()}`; appendFileSync(env.GITHUB_OUTPUT, `summary<<${d}\n${summary}\n${d}\n`); }
+  if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${summary}\n`);
+}
+
+/**
+ * @param {{ issue: number, dir: string, env?: object, exec?: Function, doctor?: Function, date?: string }} o `exec` = the `gh` / `git` executor (injectable, tests use a fake)
+ * @returns {Promise<{ code: number, lines: string[], summary: string }>}
+ */
+export async function runSetupCi({ issue, dir, env = process.env, exec = realExec, doctor = runDoctor, date }) {
+  const token = env.GH_TOKEN || env.GITHUB_TOKEN || '';
+  const repo = env.GITHUB_REPOSITORY ?? '';
+  const done = (code, lines, summary = '') => ({ code, lines: lines.map((l) => redactToken(l, token)), summary: redactToken(summary, token) });
+  if (!token) return done(2, ['setup --ci: GH_TOKEN (or GITHUB_TOKEN) is not set: the action passes `github-token` there']);
+  if (!REPO_RE.test(repo)) return done(2, ['setup --ci: GITHUB_REPOSITORY must look like owner/name (a GitHub Actions job sets it)']);
+  const api = (m, p, b) => ghApi(exec, m, p, b);
+  let form;
+  try { form = api('GET', `/repos/${repo}/issues/${issue}`); } catch (e) { return done(2, [`setup --ci: the issue #${issue} cannot be read (${String(e.message).split('\n')[0].slice(0, 160)})`, 'nothing was written']); }
+  if (!form || form.pull_request) return done(2, [`setup --ci: #${issue} is not an issue (a pull request, or empty)`, 'nothing was written']);
+  const say = async (text) => { try { api('POST', `/repos/${repo}/issues/${issue}/comments`, { body: redactToken(text, token).slice(0, COMMENT_MAX) }); } catch { /* the run result is the exit code and the log; a refused comment is not a failure */ } };
+  if (!CI_ASSOCIATIONS.includes(form.author_association)) {
+    const lang = parseIssueForm(form.body).lang;
+    await say(t('setup.ci.notAllowed', { assoc: form.author_association ?? '?' }, lang));
+    return done(2, [`setup --ci: the author of #${issue} is ${form.author_association ?? 'unknown'}: only ${CI_ASSOCIATIONS.join(' / ')} may start the installation`, 'nothing was written']);
+  }
+  const parsed = parseIssueForm(form.body);
+  const { lang } = parsed;
+  const raw = { deploy: BEGINNER.deploy, ...parsed.answers, repo }; // T10j: a question the template form does not have takes the BEGINNER choice (the template carries `deploy-pages.yml`, so `sync --check` stays 0)
+  let root;
+  try { root = realRoot(dir); } catch (e) { return done(2, [`setup --ci: ${e.message}`]); }
+  const { errors } = normalizeAnswers(raw, { ctx: setupContext(root) });
+  if (parsed.errors.length || errors.length) {
+    const all = [...parsed.errors, ...errors];
+    await say([`## 🏭 ${t('setup.ci.title', {}, lang)}`, '', t('setup.ci.formErrors', {}, lang), '', ...all.map((e) => `- ${e}`)].join('\n'));
+    return done(2, [...all.map((e) => `setup --ci: ${e}`), 'nothing was written']);
+  }
+  const a = normalizeAnswers(raw, { ctx: setupContext(root) }).answers;
+  // T14c (#317): the advisor field. Empty / missing = today's behaviour; text that does not parse stops the installation before anything is written (the person edits the issue).
+  const advisor = advisorOutcome(parsed.advisor, lang);
+  if (!advisor.ok) {
+    await say(advisorErrorsComment(advisor.errors, lang));
+    return done(2, [...advisor.errors.map((e) => `setup --ci: advisor: ${e}`), 'nothing was written']);
+  }
+  const app = advisor.empty ? undefined : advisor.decision.app;
+  let starter; // T14l (#341): what the bootstrap did with the starter (for the comment)
+  const github = { exec, yes: true, canConfirm: false, ci: true, date, steps: CI_STEPS, initWith: (o) => { const x = stagedInit({ ...o, ...(app ? { app } : {}), ...(advisor.empty ? {} : { appName: advisor.result.appName }) }); starter = x.starter; return x; }, confirm: async () => true, readSecret: async () => null /* never: secrets are not read in --ci */ };
+  // the doctor gets the token only (no other variable of the job is passed on)
+  const r = await runSetup({ raw, dir: root, skipRepoCheck: true, doctor, env: { GH_TOKEN: token }, github });
+  const made = r.code === 0 || r.code === 3 ? createFirstWin({ api, repo, outcome: advisor, lang }) : { status: 'none' }; // T14c: the first task from `firstWin` (an idea issue; once)
+  const summary = redactToken([ciSummary({ r: { ...r, detail: r.lines?.filter((l) => /^setup:|conflict|refus/i.test(l)).at(-1) }, a, lang, repo }), ...starterLines(starter, lang), ...(advisor.empty ? [] : ['', ...advisorSummaryLines(advisor, lang), ...firstWinLines(made, lang)])].join('\n'), token);
+  await say(summary);
+  if (r.code === 0) { try { api('PATCH', `/repos/${repo}/issues/${issue}`, { state: 'closed', state_reason: 'completed' }); } catch (e) { r.lines.push(`setup --ci: the issue #${issue} was not closed (${String(e.message).split('\n')[0].slice(0, 120)})`); } }
+  return done(r.code, r.lines, summary);
+}

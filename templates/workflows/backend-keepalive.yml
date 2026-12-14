@@ -1,0 +1,55 @@
+name: Backend · Keepalive
+
+# Profile workflow (T14e, #319; design docs/rozhodnuti/2026-12-14-poradce-a-profily.md § 6): a weekly touch of the free backend project so it is not paused after a week
+# without activity (profile `web-auth`: Supabase Free, T13a5). SKELETON: the job `keepalive` is a green no-op until T14g fills it.
+# The job `profile` (the profile gate of T14d, the literal pattern `profileGateJob` of core/init/workflows.mjs) reads `app.profile` of the DEFAULT branch at run time.
+# Weekly (Monday 03:17 UTC) and by hand. Fork guard: the payload repository is this repository and not a fork. A schedule event carries `repository` (docs/workflows.md,
+# fork guard); an event without it skips the job (fail closed), and GitHub does not run schedules of a fork anyway.
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  profile:
+    # profile gate (T14d): the jobs below run only for the profiles web-auth; out of them the run is green and the jobs are skipped
+    if: ${{ vars.TOVARNA_PROFILE == '' || contains(fromJSON('["web-auth"]'), vars.TOVARNA_PROFILE) }}
+    runs-on: __RUNS_ON_LIGHT__
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      'on': ${{ steps.gate.outputs.on }}
+      'profile': ${{ steps.gate.outputs.profile }}
+    steps:
+      # actions/checkout v5.0.1 - only the config of the default branch, no credentials kept
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+          ref: '__DEFAULT_BRANCH__'
+          sparse-checkout: tovarna.config.json
+          sparse-checkout-cone-mode: false
+
+      - uses: FilHerCZ/tovarna/actions/setup@__TOVARNA_REF__
+
+      - name: Profile gate
+        id: gate
+        uses: FilHerCZ/tovarna/actions/run-task@__TOVARNA_REF__
+        with:
+          task: profile-gate
+          args: --for=web-auth
+
+  keepalive:
+    # T14g: one read request to the backend project (T13a5)
+    needs: profile
+    if: ${{ needs.profile.outputs.on == 'true' && github.event.repository.full_name == github.repository && github.event.repository.fork == false }}
+    runs-on: __RUNS_ON_LIGHT__
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Skeleton (T14g fills the keepalive)
+        shell: bash
+        run: echo "backend-keepalive - skeleton of the web-auth profile, no keepalive steps yet (T14g). Nothing to do, the run stays green."

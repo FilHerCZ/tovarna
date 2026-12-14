@@ -1,0 +1,14 @@
+{
+  "note.verdictConflict": "#{n}: widersprüchliche Urteile zum selben Head ({logins}); wartet auf eine Entscheidung (zugewiesen: {assignee})",
+  "note.foreignVerdict": "#{n}: das OK von {login} zählt nicht, der PR ist {assignee} zugewiesen",
+  "account.fullConcurrent": "Konto {id}: alle seine Sessions laufen – übersprungen",
+  "account.fullWeekly": "Konto {id}: sein Wochenkontingent ist aufgebraucht – übersprungen",
+  "account.none": "kein Konto mit freier Kapazität – die Arbeit wartet",
+  "account.picked": "Konto {id}",
+  "person.full": "{key}: {who} hat schon {n} Session(s) laufen (Limit {cap}) – wartet, die anderen laufen weiter",
+  "riskGuard.comment": "Dieser Schritt braucht deine Freigabe, weil {why}. Ich habe ihn zurück in den Entwurf verschoben (`{navrh}`). Wenn es passt, setze das Label wieder auf `{pripraveno}` – ich ändere es kein zweites Mal.",
+  "riskGuard.why.unknown": "sich nicht zuverlässig feststellen lässt, welche Dateien er berührt",
+  "riskGuard.why.sensitive": "er sensible Pfade berührt {paths}",
+  "riskGuard.why.opus": "er Pfade berührt, die nur das stärkere Modell und ein Mensch bearbeiten dürfen ({paths})",
+  "riskGuard.why.content": "er eine Datei ändert, die einen Endpunkt enthalten kann"
+}

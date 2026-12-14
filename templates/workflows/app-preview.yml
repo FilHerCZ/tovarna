@@ -1,0 +1,62 @@
+name: App · Preview
+
+# Profile workflow (T14e, #319; design docs/rozhodnuti/2026-12-14-poradce-a-profily.md § 6): the preview of a mobile app (profile `expo`: Expo web export / EAS Update).
+# SKELETON: the job `preview` is a green no-op until T14h fills it. The job `profile` (the profile gate of T14d, the literal pattern `profileGateJob` of core/init/workflows.mjs)
+# reads `app.profile` from tovarna.config.json of the DEFAULT branch at run time; out of the profile `preview` is skipped and the run stays green.
+# Runs on a pull request that changes the app (paths below) and by hand. Fork guard: the payload repository must be this repository and not a fork, and a pull request must come
+# from a branch of this repository (a fork PR never gets a preview: the real preview will need a token of an environment).
+
+on:
+  pull_request:
+    paths:
+      - 'app.json'
+      - 'src/**'
+  workflow_dispatch:
+
+permissions: {}
+
+# One preview per pull request (or ref); a newer push cancels the older preview.
+concurrency:
+  group: app-preview-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  profile:
+    # profile gate (T14d): the jobs below run only for the profiles expo; out of them the run is green and the jobs are skipped
+    if: ${{ vars.TOVARNA_PROFILE == '' || contains(fromJSON('["expo"]'), vars.TOVARNA_PROFILE) }}
+    runs-on: __RUNS_ON_LIGHT__
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      'on': ${{ steps.gate.outputs.on }}
+      'profile': ${{ steps.gate.outputs.profile }}
+    steps:
+      # actions/checkout v5.0.1 - only the config of the default branch, no credentials kept
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+          ref: '__DEFAULT_BRANCH__'
+          sparse-checkout: tovarna.config.json
+          sparse-checkout-cone-mode: false
+
+      - uses: FilHerCZ/tovarna/actions/setup@__TOVARNA_REF__
+
+      - name: Profile gate
+        id: gate
+        uses: FilHerCZ/tovarna/actions/run-task@__TOVARNA_REF__
+        with:
+          task: profile-gate
+          args: --for=expo
+
+  preview:
+    # T14h: Expo web export to Pages + QR for Expo Go; level 2 EAS Update preview (EXPO_TOKEN in an environment)
+    needs: profile
+    if: ${{ needs.profile.outputs.on == 'true' && github.event.repository.full_name == github.repository && github.event.repository.fork == false && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: __RUNS_ON_LIGHT__
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Skeleton (T14h fills the preview)
+        shell: bash
+        run: echo "app-preview - skeleton of the expo profile, no preview steps yet (T14h). Nothing to do, the run stays green."
