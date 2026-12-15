@@ -1,0 +1,100 @@
+name: App · Preview
+
+# Profile workflow (T14e, #319; design docs/rozhodnuti/2026-12-14-poradce-a-profily.md § 6): the preview of a mobile app (profile `expo`: Expo web export / EAS Update).
+# The job `preview` exports the Expo web build as the artifact `web-preview` (T14h1, #345; level 1: free, no account). The job `profile` (the profile gate of T14d, the literal pattern `profileGateJob` of core/init/workflows.mjs)
+# reads `app.profile` from tovarna.config.json of the DEFAULT branch at run time; out of the profile `preview` is skipped and the run stays green.
+# Runs on a pull request that changes the app (paths below) and by hand. Fork guard: the payload repository must be this repository and not a fork, and a pull request must come
+# from a branch of this repository (a fork PR never gets a preview: the later levels need a token of an environment).
+
+on:
+  pull_request:
+    paths:
+      - 'app.json'
+      - 'src/**'
+  workflow_dispatch:
+
+permissions: {}
+
+# One preview per pull request (or ref); a newer push cancels the older preview.
+concurrency:
+  group: app-preview-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  profile:
+    # profile gate (T14d): the jobs below run only for the profiles expo; out of them the run is green and the jobs are skipped
+    if: ${{ vars.TOVARNA_PROFILE == '' || contains(fromJSON('["expo"]'), vars.TOVARNA_PROFILE) }}
+    runs-on: __RUNS_ON_LIGHT__
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      'on': ${{ steps.gate.outputs.on }}
+      'profile': ${{ steps.gate.outputs.profile }}
+    steps:
+      # actions/checkout v5.0.1 - only the config of the default branch, no credentials kept
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+          ref: '__DEFAULT_BRANCH__'
+          sparse-checkout: tovarna.config.json
+          sparse-checkout-cone-mode: false
+
+      - uses: FilHerCZ/tovarna/actions/setup@__TOVARNA_REF__
+
+      - name: Profile gate
+        id: gate
+        uses: FilHerCZ/tovarna/actions/run-task@__TOVARNA_REF__
+        with:
+          task: profile-gate
+          args: --for=expo
+
+  preview:
+    # T14h1 (#345): level 1 of the mobile design (docs/rozhodnuti/2026-12-13-mobilni-appky.md § 1): the Expo web export as the artifact `web-preview`, free and without an account.
+    # No deploy to Pages and no comment with a link yet (a pull request from a fork must never get a token; T14h4 solves it); no EXPO_TOKEN, no secret, no environment here (level 2).
+    needs: profile
+    if: ${{ needs.profile.outputs.on == 'true' && github.event.repository.full_name == github.repository && github.event.repository.fork == false && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    # the hosted image, not the light runner: the Metro bundler wants more than one core (the 1-core light runner caps a job at 15 minutes)
+    runs-on: __RUNS_ON_HOSTED__
+    timeout-minutes: 15
+    # contents: read only so checkout also works in a private repository; no secret, no environment, no token for anything else
+    permissions:
+      contents: read
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      # actions/checkout v5.0.1 - no credentials kept in the workspace
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+
+      # actions/setup-node v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+
+      - name: Check the project
+        shell: bash
+        run: |
+          # fail early and in plain words (a missing file is a setup problem, not a code problem)
+          test -f app.json || { echo "::error::No app.json in the repository root. The expo profile expects the Expo starter (templates/starter-app/expo) at the root."; exit 1; }
+          test -f package-lock.json || { echo "::error::No package-lock.json: this workflow installs with npm ci. Run npm install once on your computer and commit the lock file."; exit 1; }
+
+      - name: Install (npm ci, no install scripts)
+        shell: bash
+        run: npm ci --ignore-scripts
+
+      - name: Export the web build
+        shell: bash
+        # --no-install: only the expo of package-lock.json runs, never a package fetched by npx
+        run: npx --no-install expo export -p web
+
+      # actions/upload-artifact v6.0.0 - the exported site only (no key, no node_modules); a missing export is an error, not an empty green run
+      - name: Upload the web preview
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: web-preview
+          path: dist
+          if-no-files-found: error
+          retention-days: 14

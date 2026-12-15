@@ -1,0 +1,14 @@
+{
+  "note.verdictConflict": "#{n}: conflicting verdicts on the same head ({logins}); waiting for a decision (assignee: {assignee})",
+  "note.foreignVerdict": "#{n}: the OK of {login} does not count, the PR is assigned to {assignee}",
+  "account.fullConcurrent": "account {id}: all its sessions are running — skipped",
+  "account.fullWeekly": "account {id}: its weekly share is used up — skipped",
+  "account.none": "no account with free capacity — the work waits",
+  "account.picked": "account {id}",
+  "person.full": "{key}: {who} already has {n} session(s) running (cap {cap}) — waits, the others go on",
+  "riskGuard.comment": "This step needs your approval, because {why}. I moved it back to draft (`{navrh}`). If it is fine, set the label back to `{pripraveno}` — I will not change it a second time.",
+  "riskGuard.why.unknown": "it is not possible to tell reliably which files it touches",
+  "riskGuard.why.sensitive": "it touches sensitive paths {paths}",
+  "riskGuard.why.opus": "it touches paths that only the stronger model and a person may handle ({paths})",
+  "riskGuard.why.content": "it changes a file that may contain an endpoint"
+}

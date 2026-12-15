@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "b": {
+    "paths": [
+      ".github/**",
+      "deploy/*.json",
+      "tovarna.config.json",
+      "deploy/public-endpoints.json",
+      ".claude/**",
+      "CLAUDE.md",
+      "**/CLAUDE.md",
+      "**/.npmrc",
+      "**/package*.json",
+      "**/.env*",
+      "**/auth/**",
+      "**/secrets/**"
+    ],
+    "accounts": []
+  }
+}

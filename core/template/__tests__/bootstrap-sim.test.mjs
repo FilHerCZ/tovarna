@@ -1,0 +1,140 @@
+// T10b (#252): the whole path of a beginner, OFFLINE: `template build` -> a new repository made from it -> the form issue -> `setup --ci --from-issue` with the fake `gh` (pattern of core/setup/__tests__/ci.test.mjs)
+// -> `tovarna sync --check` shows NO drift and the offline doctor has no error. The template has no config, so the bootstrap writes it: with `workflows.repoRef`, which is what makes the workflows equal.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { LANGUAGES } from '#core/i18n/index.mjs';
+import { runDoctor } from '#core/doctor/run.mjs';
+import { runInit } from '#core/init/init.mjs';
+import { runSync } from '#core/init/sync.mjs';
+import { runSetupCi } from '#core/setup/ci.mjs';
+import { runRoutines } from '#core/setup/routines-run.mjs';
+import { BEGINNER_MAX_MANUAL, MARKER, installItems, manualStepCount, profileOfConfig, progress, verifyItems } from '#core/setup/checklist.mjs';
+import { EMPTY_RESPONSE, formLabel } from '#core/setup/issue-form.mjs';
+import { DATE, fakeGithub } from '#core/setup/__tests__/fake-gh.mjs';
+import { buildTemplate } from '../build.mjs';
+import { BEGINNER, TEMPLATE_FORM_KEYS } from '../profile.mjs';
+
+const TOKEN = `${'ghs'}_${'FAKE-INSTALLATION-TOKEN-0123456789'}`; // assembled, so no scanner takes the fixture for a real token
+const walk = (d, base = d) => readdirSync(d).sort().flatMap((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f), base) : [join(d, f).slice(base.length + 1)]));
+const YES = { en: 'yes', cs: 'ano', de: 'ja' };
+
+/** The body GitHub renders from the three questions of the template form (what the owner answered in `answerLang`). */
+const formBody = (answerLang, { approvers = EMPTY_RESPONSE, advisor = EMPTY_RESPONSE } = {}) => TEMPLATE_FORM_KEYS.map((k) => `### ${formLabel(k, answerLang)}\n\n${{ projectLanguage: answerLang, approvers, trialIssue: YES[answerLang], advisor }[k]}`).join('\n\n');
+
+/** A repository made from the template: a directory with the built files only. */
+function fromTemplate(lang) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tovarna-tpl-repo-')));
+  const r = buildTemplate({ out: dir, lang });
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  return dir;
+}
+
+async function bootstrap({ templateLang, answerLang, repo = 'acme/demo', owner = 'acme', approvers }) {
+  const dir = fromTemplate(templateLang);
+  const template = walk(dir).length;
+  const f = fakeGithub({ users: { [owner]: 11, 'second-user': 22 }, issues: [{ number: 1, state: 'open', title: 'start', author_association: 'OWNER', body: formBody(answerLang, { approvers }), labels: [] }], forbidden: [/\/rulesets$/] });
+  const doctor = async (o) => (o.online ? { code: 0, lines: [], findings: [] } : runDoctor(o)); // the online doctor would call GitHub; the offline one is the real one
+  const r = await runSetupCi({ issue: 1, dir, env: { GH_TOKEN: TOKEN, GITHUB_REPOSITORY: repo }, exec: f.exec, doctor, date: DATE });
+  return { dir, r, f, template };
+}
+
+for (const templateLang of LANGUAGES) for (const answerLang of LANGUAGES) {
+  test(`template ${templateLang}, answered ${answerLang}: the bootstrap succeeds, sync --check has NO drift, the offline doctor has no error, the workflows stay byte for byte`, async () => {
+    const dir = fromTemplate(templateLang);
+    const before = new Map(walk(join(dir, '.github', 'workflows')).map((p) => [p, readFileSync(join(dir, '.github', 'workflows', p), 'utf8')]));
+    const f = fakeGithub({ users: { acme: 11 }, issues: [{ number: 1, state: 'open', title: 'start', author_association: 'OWNER', body: formBody(answerLang), labels: [] }], forbidden: [/\/rulesets$/] });
+    const doctor = async (o) => (o.online ? { code: 0, lines: [], findings: [] } : runDoctor(o));
+    const r = await runSetupCi({ issue: 1, dir, env: { GH_TOKEN: TOKEN, GITHUB_REPOSITORY: 'acme/demo' }, exec: f.exec, doctor, date: DATE });
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    const cfg = JSON.parse(readFileSync(join(dir, 'tovarna.config.json'), 'utf8'));
+    assert.equal(cfg.project.repo, 'acme/demo');
+    assert.equal(cfg.workflows.repoRef, 'github.repository');
+    assert.equal(cfg.project.language, answerLang);
+    assert.deepEqual([cfg.adapters.sessions, cfg.adapters.deploy, cfg.dispatch.mode], [BEGINNER.sessions, BEGINNER.deploy, BEGINNER.dispatch]);
+    for (const [p, text] of before) assert.equal(readFileSync(join(dir, '.github', 'workflows', p), 'utf8'), text, `${p} was not touched`);
+    assert.deepEqual(walk(join(dir, '.github', 'workflows')), [...before.keys()]);
+    const sync = runSync({ dir, check: true });
+    assert.equal(sync.code, 0, sync.lines.join('\n'));
+    assert.equal(sync.lines.length, 1, `only the summary line, no file listed: ${sync.lines.join('\n')}`);
+    assert.match(sync.lines[0], /\b0 (to change|ke změně|zu ändern), 0 (conflict|konflikt|Konflikt)/);
+    const doc = await runDoctor({ dir, online: false });
+    assert.equal(doc.code, 0, doc.lines.join('\n'));
+    assert.deepEqual((doc.findings ?? []).filter((x) => x.level === 'error'), []);
+  });
+}
+
+test('another repository and owner: the very same template files give the same result (nothing in them is tied to a repository)', async () => {
+  const a = await bootstrap({ templateLang: 'en', answerLang: 'en' });
+  const b = await bootstrap({ templateLang: 'en', answerLang: 'en', repo: 'zed/two-x', owner: 'zed', approvers: 'second-user' });
+  for (const x of [a, b]) { assert.equal(x.r.code, 0, x.r.lines.join('\n')); assert.equal(runSync({ dir: x.dir, check: true }).code, 0); }
+  assert.equal(JSON.parse(readFileSync(join(b.dir, 'tovarna.config.json'), 'utf8')).project.repo, 'zed/two-x');
+  assert.deepEqual(walk(join(a.dir, '.github', 'workflows')), walk(join(b.dir, '.github', 'workflows')));
+  for (const p of walk(join(a.dir, '.github', 'workflows'))) assert.equal(readFileSync(join(a.dir, '.github', 'workflows', p), 'utf8'), readFileSync(join(b.dir, '.github', 'workflows', p), 'utf8'), p);
+});
+
+test('the bootstrap wrote what the template does not have (config, routines, data, package.json), and no workflow', async () => {
+  const { dir, template, f } = await bootstrap({ templateLang: 'en', answerLang: 'en' });
+  const files = walk(dir);
+  for (const p of ['tovarna.config.json', '.tovarna/manifest.json', 'package.json', 'deploy/work-queue.json', '.claude/routines/implementator.md']) assert.ok(files.includes(p), p);
+  assert.ok(files.length > template);
+  const adds = f.calls.filter((c) => c.cmd === 'git' && c.args[0] === 'add').map((c) => c.args.join(' '));
+  assert.ok(adds.length > 0 && adds.every((l) => !/\.github\/workflows/.test(l)), adds.join('\n'));
+});
+
+test('without `repoRef` the init would write the repository into the workflows, so they would differ from the template (this is what the key prevents)', () => {
+  const template = readFileSync(join(fromTemplate('en'), '.github/workflows/setup-check.yml'), 'utf8');
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tovarna-tpl-x-')));
+  assert.equal(runInit({ ...BEGINNER, repoRef: undefined, dir, repo: 'acme/demo', owner: 'acme' }).code, 0);
+  const plain = readFileSync(join(dir, '.github/workflows/setup-check.yml'), 'utf8');
+  assert.ok(plain.includes('repo: acme/demo') && !template.includes('acme/demo'));
+  assert.notEqual(plain, template);
+});
+
+test('init: `repoRef` is validated (an unknown value is refused, nothing written) and written into the config', () => {
+  const bad = runInit({ ...BEGINNER, repoRef: 'github.actor', dir: realpathSync(mkdtempSync(join(tmpdir(), 'tovarna-tpl-y-'))), repo: 'acme/demo', owner: 'acme' });
+  assert.equal(bad.code, 2);
+  assert.match(bad.lines.at(-1), /repoRef must be one of github\.repository/);
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tovarna-tpl-z-')));
+  assert.equal(runInit({ ...BEGINNER, dir, repo: 'acme/demo', owner: 'acme' }).code, 0);
+  assert.equal(JSON.parse(readFileSync(join(dir, 'tovarna.config.json'), 'utf8')).workflows.repoRef, 'github.repository');
+  assert.match(readFileSync(join(dir, '.github/workflows/setup-check.yml'), 'utf8'), /repo: \$\{\{ github\.repository \}\}/);
+});
+
+// T10c (#258): the beginner profile end to end — the minimum of Routines, the checklist with ONE mandatory item for the person and the optional ⚪ group, `tovarna routines` with the enabled roles only.
+for (const lang of LANGUAGES) {
+  test(`beginner profile (${lang}): two Routines, one repository token, optional security listed apart and not counted, at most three manual steps`, async () => {
+    const dir = fromTemplate(lang);
+    const f = fakeGithub({ users: { acme: 11 }, issues: [{ number: 1, state: 'open', title: 'start', author_association: 'OWNER', body: formBody(lang), labels: [] }], forbidden: [/\/rulesets$/] });
+    const doctor = async (o) => (o.online ? { code: 0, lines: [], findings: [] } : runDoctor(o));
+    const r = await runSetupCi({ issue: 1, dir, env: { GH_TOKEN: TOKEN, GITHUB_REPOSITORY: 'acme/demo' }, exec: f.exec, doctor, date: DATE });
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    // the Dispatcher data: the implementer, the reviewer A and the idea role (T10h, it shares the reviewer's Routine) are on, the rest is switched off but present
+    const dispatch = JSON.parse(readFileSync(join(dir, 'deploy', 'dispatch.json'), 'utf8')).routines;
+    assert.deepEqual(Object.values(dispatch).filter((x) => x.enabled !== false).map((x) => x.druh).sort(), ['implementator', 'recenzent', 'zadavatel']);
+    // the role map of the config names variables for the enabled roles only
+    const cfg = JSON.parse(readFileSync(join(dir, 'tovarna.config.json'), 'utf8'));
+    assert.deepEqual(Object.keys(cfg.adapterOptions['sessions-claude-routines'].routines), ['implementator-sonnet', 'recenzent-a', 'zadavatel-sonnet']); // T10h: the idea role is mapped to the variables of the reviewer A
+    // `tovarna routines`: a package per enabled role
+    const pk = runRoutines({ dir, write: false });
+    assert.equal(pk.code, 0, pk.lines.join('\n'));
+    assert.deepEqual(pk.packages.map((p) => p.role), ['implementator-sonnet', 'recenzent-a']); // still TWO Routines (T10h: the idea role shares the second one)
+    assert.deepEqual(pk.packages.find((p) => p.role === 'recenzent-a').kinds, ['recenzent', 'zadavatel']);
+    assert.ok(pk.packages.find((p) => p.role === 'recenzent-a').prompt.includes('tovarna-idea v1 done'), 'the shared prompt carries the idea part');
+    // the checklist issue: the beginner shape
+    const issue = f.st.issues.find((i) => String(i.body).includes(MARKER));
+    assert.ok(issue, 'the checklist issue exists');
+    const body = String(issue.body);
+    assert.match(body, { cs: /## ⚪ Volitelné/, en: /## ⚪ Optional/, de: /## ⚪ Optional/ }[lang]);
+    assert.equal((body.match(/^- \[[ x]\] /gm) ?? []).length, progress(await verifyItems(installItems(profileOfConfig(cfg)).filter((i) => !i.ongoing), { api: null })).total, 'one task-list line per REQUIRED item, none for ⚪');
+    const mine = installItems(profileOfConfig(cfg)).filter((i) => i.who === 'user' && !i.optional && !i.ongoing);
+    assert.deepEqual(mine.map((i) => i.id), ['routines']);
+    assert.ok(manualStepCount(profileOfConfig(cfg)) <= BEGINNER_MAX_MANUAL);
+    // the comment on the form issue promises three things and nothing else is mandatory
+    const comment = (f.st.comments ?? []).map((c) => c.body ?? c).join('\n');
+    assert.match(comment, { cs: /Uděláš 3 věci/, en: /You do 3 things/, de: /Du machst 3 Dinge/ }[lang]);
+    assert.doesNotMatch(comment + body, /sk-ant-|trig_/);
+  });
+}

@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "checks": [
+    { "name": "check", "kind": "fast", "argv": ["npm", "run", "check"] },
+    { "name": "secret-scan", "kind": "fast", "argv": ["node", "{TOVARNA}/core/security/bin/secret-scan.mjs"], "secGate": true },
+    { "name": "check-full", "kind": "fast", "argv": ["npm", "run", "check:full"], "fullOnly": true }
+  ]
+}

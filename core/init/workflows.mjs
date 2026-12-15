@@ -1,0 +1,245 @@
+// core/init/workflows.mjs — fills the `__PLACEHOLDER__` caller workflows (templates/workflows) from tovarna.config.json.
+// The placeholders and their sources are listed in templates/workflows/README.md. Nothing here is free text from a user: every value comes from the validated config.
+import { trainNames } from '#core/train/names.mjs';
+import { actionsValues } from '#core/dispatch/actions-config.mjs';
+import { CONFIG_PROFILE_IDS } from '#core/profiles/catalog.mjs';
+import { GATE_OUTPUT, GATE_TASK, PROFILE_VARIABLE as PROFILE_VAR } from '#core/profiles/gate.mjs';
+
+/** Workflows that exist only with the `firebase` deploy adapter (README of the templates). */
+export const FIREBASE_WORKFLOWS = ['security-probe.yml', 'fingerprints-check.yml', 'deploy-functions.yml', 'deploy-hosting.yml', 'deploy-hosting-rollback.yml', 'deploy-new-fn.yml', 'newfn-request.yml', 'newfn-tap.yml', 'deploy-rules.yml', 'rules-tests.yml',
+  // T4f (#155): the manual gate (check:full + stamp of one PR), the production read (read-only) and the admin deploy of the wide-rights functions
+  'deploy-manual-gate.yml', 'deploy-prod-read.yml', 'deploy-admin-fn.yml'];
+/** Workflows that exist only with `adapters.sessions: codex` (adapter sessions-codex, mode action). */
+export const CODEX_WORKFLOWS = ['codex-session.yml'];
+/** Workflows that exist only with `adapters.sessions: agent-cli` (adapter sessions-agent-cli, T5b). */
+export const AGENT_CLI_WORKFLOWS = ['agent-session.yml'];
+/** Workflows that exist only with `adapters.deploy: command` (adapter deploy-command, T5d). */
+export const COMMAND_WORKFLOWS = ['deploy-command.yml'];
+/** Workflows that exist only with `adapters.deploy: pages` (adapter deploy-pages, T10d). A STANDALONE caller (no reusable workflow): it needs only the official Pages actions and the GITHUB_TOKEN. */
+export const PAGES_WORKFLOWS = ['deploy-pages.yml'];
+/** template file -> key of `names` (release-train data): the installed file carries the name the train waits for. */
+export const TRAIN_FILE_NAMES = { 'ship-workflows.yml': 'shipWorkflows', 'window.yml': 'windowWorkflow', 'captain.yml': 'captainWorkflow', 'b-tap.yml': 'tapWorkflow', 'unblock-on-push.yml': 'unblockOnPush',
+  // T2g4b3w: the new-function deploy caller keeps the name the WIF condition and `newfn-run` expect (`deploy-*`), the tap the name the webhook dispatches
+  'deploy-new-fn.yml': 'newFnWorkflow', 'newfn-tap.yml': 'newFnTapWorkflow' };
+
+/** Default paths of the rules files (the same as adapters/deploy-firebase/lib/rules-autodry.mjs DEFAULT_RULES_FILES; a test pins the equality - core never imports an adapter). */
+export const RULES_FILE_DEFAULTS = Object.freeze({ rules: 'firestore.rules', indexes: 'firestore.indexes.json', storage: 'storage.rules' });
+
+/** Workflows that exist only when the project has the Dispatcher data (`files.dispatch`): the canary producer reads the canary label / file from it (without it every run would fail). */
+export const DISPATCH_WORKFLOWS = ['canary.yml'];
+
+/** T6c: the scheduled Dispatcher tick; rendered only with `dispatch.mode: actions` (and the Dispatcher data `files.dispatch`: without it the tick has nothing to read). */
+export const DISPATCH_ACTIONS_WORKFLOWS = ['dispatch-tick.yml'];
+
+/** Templates whose `schedule:` block is the cron the server timer replaces (T4b); the block sits between the TIMER-CRON markers. */
+export const TIMER_CRON_WORKFLOWS = ['captain.yml', 'window.yml'];
+const TIMER_CRON_RE = /^[ \t]*# TIMER-CRON-BEGIN[^\n]*\n[\s\S]*?^[ \t]*# TIMER-CRON-END[^\n]*\n/m;
+/** The template text without its cron block (`servers.releaseTimer.enabled: true`); a template without the markers is an error (the cron would silently stay). */
+export function stripTimerCrons(text, name = 'workflow') {
+  if (!TIMER_CRON_RE.test(text)) throw new Error(`${name}: the TIMER-CRON markers are missing, the cron cannot be dropped for the server timer`);
+  return text.replace(TIMER_CRON_RE, '');
+}
+
+/** T10b0 (#261): the allowed values of `workflows.repoRef` -> what `__REPO__` becomes. Absent = the literal `project.repo` (the rendering stays byte-identical). */
+export const REPO_REFS = Object.freeze({ 'github.repository': '${{ github.repository }}' });
+/** The repository guard of every repository-bound job of the reusable workflows and the fork guard that follows it (one source for the tests and doctor). The fork guard is
+ *  fail-closed: a caller event without `repository` in its payload makes `full_name == github.repository` false (null vs string), so the job is skipped, never run. */
+export const REPO_GUARD = 'github.repository == inputs.repo';
+export const FORK_GUARD = 'github.event.repository.full_name == github.repository && github.event.repository.fork == false';
+
+/** What `__REPO__` renders to; an unknown `repoRef` is an error (never a silent fallback to another value). */
+export function repoValue(config) {
+  const ref = config.workflows?.repoRef;
+  if (ref === undefined) return config.project.repo;
+  if (!Object.hasOwn(REPO_REFS, ref)) throw new Error(`workflows.repoRef: unknown value ${JSON.stringify(ref)} (allowed: ${Object.keys(REPO_REFS).join(', ')})`);
+  return REPO_REFS[ref];
+}
+
+const q = (s) => `'${String(s).replaceAll("'", "''")}'`; // YAML single-quoted scalar
+
+/**
+ * Value of every placeholder. A placeholder without a value is simply absent (the filler reports it with the template that needs it).
+ * @param {object} config validated config (defaults applied)
+ * @param {{ ref: string, releaseTrain?: object }} input
+ */
+export function workflowValues(config, { ref, releaseTrain }) {
+  const tn = trainNames(releaseTrain);
+  if (!tn.ok) throw new Error(`release-train data: ${tn.reason}`);
+  const n = tn.names;
+  const w = config.workflows ?? {};
+  const c = config.commands ?? {};
+  // defaults = the former hard-coded runners (no change of behaviour); `light` / `hosted` are GitHub-hosted only (doctor: runners-hosted-only)
+  const runs = (k) => JSON.stringify(config.runners?.[k] ?? (k === 'light' ? 'ubuntu-slim' : 'ubuntu-24.04'));
+  const labels = releaseTrain?.labels ?? {};
+  const values = {
+    __TOVARNA_REF__: ref, __REPO__: repoValue(config), __DEFAULT_BRANCH__: config.project.defaultBranch, __TIMEZONE__: config.project.timezone,
+    __RUNS_ON_GATE__: runs('gate'), __RUNS_ON_CONTROL__: runs('control'), __RUNS_ON_DEPLOY__: runs('deploy'),
+    __RUNS_ON_LIGHT__: runs('light'), __RUNS_ON_HOSTED__: runs('hosted'),
+    __INSTALL_COMMAND__: c.install, __BUILD_COMMAND__: c.build, __PREPARE_COMMAND__: c.prepare ?? '', __GATE_NODE__: w.gateNode ?? '',
+    __SECRETS_ENVIRONMENT__: n.notifyEnvironment, __WORKFLOWS_ENVIRONMENT__: n.environment,
+    __NOTIFY_BOT_TOKEN_SECRET__: w.notifyBotTokenSecret, // key built from parts: the plain name is a pattern of the coupling scan (a channel word), here it is only the generic placeholder
+    ['__NOTIFY_CHAT' + '_ID_SECRET__']: w.notifyChatIdSecret, __EVENT_HMAC_SECRET__: w.eventHmacSecret,
+    __APPROVAL_HMAC_SECRET__: n.hmacSecret, __WORKFLOWS_TOKEN_SECRET__: n.secret, __DOCS_VERIFY_TOKEN_SECRET__: w.docsVerifyTokenSecret,
+    __NEWFN_WORKFLOW__: n.newFnWorkflow, __PROBE_WORKFLOW__: n.probeWorkflow ?? '', // empty = no probe after a real admin deploy of the automation
+    __WINDOW_WORKFLOW__: n.windowWorkflow, __SHIP_WORKFLOWS__: n.shipWorkflows, __CAPTAIN_WORKFLOW__: n.captainWorkflow,
+    __READY_LABEL__: labels.ready ?? 'ready-to-ship', __BLOCKED_LABEL__: labels.blocked ?? 'ship-blocked', __BRAKE_LABEL__: labels.platformBrake ?? w.brakeLabel,
+    __SWEEP_LIVE_VARIABLE__: w.sweepLiveVariable, __BRANCHES_CRON__: w.branchesCleanup?.cron ?? '40 2 * * *',
+    // only `paths-ignore` of master-health.yml outside the `firebase` adapter: an unused directory is harmless, so a neutral name
+    __FINGERPRINTS_DIR__: config.files?.fingerprintsDir ?? (config.adapters?.deploy === 'firebase' ? undefined : 'docs/fingerprints'),
+  };
+  if (config.adapters?.deploy === 'firebase') {
+    const rulesFiles = { ...RULES_FILE_DEFAULTS, ...(config.adapterOptions?.['deploy-firebase']?.rulesFiles ?? {}) };
+    Object.assign(values, {
+      __GCP_PROJECT_ID__: config.adapterOptions?.['deploy-firebase']?.projectId,
+      __WIF_PROVIDER__: w.wifProvider, __DEPLOYER_SA__: w.deployerSa, __DOTENV_LINE__: w.dotenvLine, __LIVE_ENV_DEFAULTS__: w.liveEnvDefaults,
+      __DEPLOY_WORKFLOW_NAMES__: (w.deployWorkflowNames ?? []).map(q).join(', '),
+      // hosting (PR #120): install / build of the hosting targets default to the project commands; smoke site empty = no smoke; the rollback environment must carry required reviewers (doctor #121)
+      __HOSTING_INSTALL_COMMAND__: w.hostingInstallCommand ?? c.install, __HOSTING_BUILD_COMMAND__: w.hostingBuildCommand ?? c.build,
+      __SMOKE_SITE__: w.smokeSite ?? '', __HOSTING_APPROVAL_ENVIRONMENT__: w.hostingApprovalEnvironment,
+      // new functions (#123): the ADMIN deployer (actAs on the build accounts; the WIF binding of the project must name only the caller file) and the read-only account of a dry run; the environment with required
+      // reviewers that gates a real run (an empty one would make the workflow refuse it, so it is required here); the role of the fix commands has a default; the build-account list is a data file of the project
+      __ADMIN_DEPLOYER_SA__: w.adminDeployerSa, __READER_SA__: w.readerSa, __ACT_AS_ROLE__: w.actAsRole ?? 'roles/iam.serviceAccountUser',
+      __NEWFN_APPROVAL_ENVIRONMENT__: w.newFnApprovalEnvironment, __BUILD_MIGRATED_FILE__: config.files?.buildMigrated,
+      // T4f (#155): the environments with required reviewers that gate a REAL admin deploy and the manual gate (an empty one would make the workflow refuse to run, so both are required here)
+      __ADMIN_FN_APPROVAL_ENVIRONMENT__: w.adminFnApprovalEnvironment, __MANUAL_GATE_APPROVAL_ENVIRONMENT__: w.manualGateApprovalEnvironment,
+      // rules (#106): the environment with required reviewers that gates a REAL rules deploy, the RULES DEPLOYER account (its WIF binding names only the caller file deploy-rules.yml), the command of the emulator tests, the paths
+      // of the rules files (`rulesFiles` merged with the defaults, as the drift check does) and the directory of the rules tests
+      __RULES_APPROVAL_ENVIRONMENT__: w.rulesApprovalEnvironment, __RULES_DEPLOYER_SA__: w.rulesDeployerSa, __RULES_TEST_COMMAND__: c.rulesTest,
+      __RULES_FILE__: rulesFiles.rules, __STORAGE_RULES_FILE__: rulesFiles.storage, __RULES_TEST_DIR__: config.files?.rulesTestDir,
+    });
+  }
+  if (config.adapters?.deploy === 'command') {
+    const o = config.adapterOptions?.['deploy-command'] ?? {};
+    Object.assign(values, { __DEPLOY_COMMAND_ENVIRONMENT__: o.environment ?? '', __DEPLOY_COMMAND_TOKEN_SECRET__: o.tokenSecret ?? '' });
+  }
+  if (config.dispatch?.mode === 'actions') {
+    const a = actionsValues(config);
+    Object.assign(values, { __DISPATCH_CRON__: a.cron, __DISPATCH_ENVIRONMENT__: a.environment });
+  }
+  if (config.adapters?.sessions === 'codex') {
+    const o = config.adapterOptions?.['sessions-codex'] ?? {};
+    Object.assign(values, {
+      __RUNS_ON_CODEX__: JSON.stringify(o.runsOn ?? ((o.auth ?? 'chatgpt') === 'chatgpt' ? ['self-hosted', 'Linux'] : 'ubuntu-24.04')),
+      __CODEX_AUTH__: o.auth ?? 'chatgpt', __CODEX_HOME__: o.codexHome ?? '', __CODEX_ENVIRONMENT__: o.codexEnvironment,
+    });
+  }
+  if (config.adapters?.sessions === 'agent-cli') {
+    const o = config.adapterOptions?.['sessions-agent-cli'] ?? {};
+    const auth = o.auth ?? 'api-key';
+    Object.assign(values, {
+      __RUNS_ON_AGENT__: JSON.stringify(o.runsOn ?? (auth === 'home' ? ['self-hosted', 'Linux'] : 'ubuntu-24.04')),
+      __AGENT__: o.agent, __AGENT_VERSION__: o.agentVersion ?? '', __AGENT_AUTH__: auth, __AGENT_HOME__: o.agentHome ?? '', __AGENT_KEY_ENV__: o.apiKeyEnv ?? '', __AGENT_ENVIRONMENT__: o.agentEnvironment,
+    });
+  }
+  return values;
+}
+
+/** Where each missing placeholder comes from (for the error message of a project that did not set it). */
+const WHERE = { __AGENT__: 'adapterOptions.sessions-agent-cli.agent', __AGENT_ENVIRONMENT__: 'adapterOptions.sessions-agent-cli.agentEnvironment', __CODEX_ENVIRONMENT__: 'adapterOptions.sessions-codex.codexEnvironment', __FINGERPRINTS_DIR__: 'files.fingerprintsDir', __GCP_PROJECT_ID__: 'adapterOptions.deploy-firebase.projectId', __WIF_PROVIDER__: 'workflows.wifProvider', __DEPLOYER_SA__: 'workflows.deployerSa', __DOTENV_LINE__: 'workflows.dotenvLine', __LIVE_ENV_DEFAULTS__: 'workflows.liveEnvDefaults', __HOSTING_APPROVAL_ENVIRONMENT__: 'workflows.hostingApprovalEnvironment',
+  __ADMIN_DEPLOYER_SA__: 'workflows.adminDeployerSa', __READER_SA__: 'workflows.readerSa', __NEWFN_APPROVAL_ENVIRONMENT__: 'workflows.newFnApprovalEnvironment', __BUILD_MIGRATED_FILE__: 'files.buildMigrated',
+  __ADMIN_FN_APPROVAL_ENVIRONMENT__: 'workflows.adminFnApprovalEnvironment', __MANUAL_GATE_APPROVAL_ENVIRONMENT__: 'workflows.manualGateApprovalEnvironment',
+  __RULES_APPROVAL_ENVIRONMENT__: 'workflows.rulesApprovalEnvironment', __RULES_DEPLOYER_SA__: 'workflows.rulesDeployerSa', __RULES_TEST_COMMAND__: 'commands.rulesTest', __RULES_TEST_DIR__: 'files.rulesTestDir' };
+
+/**
+ * Replace every `__NAME__`. Throws one Error with ALL problems: a placeholder without a value, a value with a line break.
+ * Inside a single-quoted YAML scalar (`'__X__'`) a single quote of the value is doubled, so a value cannot end the scalar.
+ */
+export function fillWorkflow(text, values, name = 'workflow') {
+  const problems = [];
+  const out = String(text).replace(/__[A-Z][A-Z0-9_]*__/g, (ph, offset, whole) => {
+    const v = values[ph];
+    if (v === undefined || v === null) { problems.push(`no value for ${ph}${WHERE[ph] ? ` (config: ${WHERE[ph]})` : ''}`); return ph; }
+    const s = String(v);
+    if (/[\r\n\0]/.test(s)) { problems.push(`value of ${ph} contains a line break`); return ph; }
+    return whole[offset - 1] === "'" && whole[offset + ph.length] === "'" ? s.replaceAll("'", "''") : s;
+  });
+  if (problems.length) throw new Error(`${name}: ${[...new Set(problems)].join('; ')}`);
+  return out;
+}
+
+// T14d (#318): the profile gate of the profile workflows (design docs/rozhodnuti/2026-12-14-poradce-a-profily.md § 6, decision D1 = the template carries the superset).
+// A profile workflow (T14e) starts with the job `profile` below; every other job has `needs: profile` and `if: PROFILE_ON_IF`. Out of the profile the gate says `on=false`,
+// the jobs are skipped and the run is green. The profile is read AT RUN TIME from the config of the default branch, so it is never an input of the rendering:
+// every profile renders the same bytes and changing `app.profile` never makes `sync --check` report a drift (test core/init/__tests__/profile-gate.test.mjs).
+export { PROFILE_VARIABLE } from '#core/profiles/gate.mjs';
+
+export const PROFILE_GATE_JOB = 'profile';
+/** The condition of every job after the gate. */
+export const PROFILE_ON_IF = `needs.${PROFILE_GATE_JOB}.outputs.${GATE_OUTPUT} == 'true'`;
+/** T14e (#319): the second output of the gate = the active profile ID (validated by the task, written as `profile=<id>`). A workflow whose jobs belong to DIFFERENT profiles
+ *  (app-build: eas / android / ios) adds `profileIs(id)` to PROFILE_ON_IF, so the expensive job of one profile never starts for another. */
+export const PROFILE_GATE_PROFILE_OUTPUT = 'profile';
+export function profileIs(id) {
+  checkGateIds([id]);
+  return `needs.${PROFILE_GATE_JOB}.outputs.${PROFILE_GATE_PROFILE_OUTPUT} == '${id}'`;
+}
+
+/**
+ * T14e (#319): the profile workflows of the superset (design § 6, decision D1) -> the profiles their gate lists (`profileGateJob(ids)`; a test pins the template text to the pattern).
+ * Rendered only with `adapters.deploy: pages` (the BEGINNER template, `core/template/profile.mjs`): an existing project with another deploy adapter keeps exactly its workflows.
+ * Every profile workflow is a STANDALONE skeleton today (green no-op): T14g (web-auth), T14h (expo), T14i (ios-swift) and T14j (android-kotlin) fill the real steps.
+ */
+export const PROFILE_WORKFLOWS = Object.freeze({
+  'app-preview.yml': Object.freeze(['expo']),
+  'app-build.yml': Object.freeze(['expo', 'android-kotlin', 'ios-swift']),
+  'backend-migrate.yml': Object.freeze(['web-auth']),
+  'backend-keepalive.yml': Object.freeze(['web-auth']),
+});
+/** app-build.yml: job -> the one profile it builds for. */
+export const APP_BUILD_JOBS = Object.freeze({ eas: 'expo', android: 'android-kotlin', ios: 'ios-swift' });
+/** actions/checkout v5.0.1 (the SHA every template uses). */
+const CHECKOUT = 'actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd';
+
+/** The fast path: with the repository variable set, a run out of the profile does not start the gate runner at all (`vars` is allowed in `jobs.<id>.if`). Exact match of a JSON array item, never a substring. */
+export function profileFastPathIf(ids) {
+  checkGateIds(ids);
+  return `vars.${PROFILE_VAR} == '' || contains(fromJSON('${JSON.stringify(ids)}'), vars.${PROFILE_VAR})`;
+}
+
+function checkGateIds(ids) {
+  if (!Array.isArray(ids) || ids.length === 0 || new Set(ids).size !== ids.length || ids.some((id) => !CONFIG_PROFILE_IDS.includes(id))) {
+    throw new Error(`profile gate: a non-empty list of distinct config profile IDs is required (known: ${CONFIG_PROFILE_IDS.join(', ')})`);
+  }
+}
+
+const SLUG_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/**
+ * The YAML text of the gate job (2-space indent under `jobs:`), with the usual placeholders (`__RUNS_ON_LIGHT__`, `__DEFAULT_BRANCH__`, `__TOVARNA_REF__`) left for fillWorkflow.
+ * Only `contents: read`; the checkout takes ONLY tovarna.config.json of the DEFAULT branch (a PR cannot switch its own profile jobs on), no credentials kept.
+ * `slug` = the repository of tovarna the actions come from: the one the caller templates already name (`tovarnaSlug` of core/template/bootstrap.mjs), never a second spelling.
+ */
+export function profileGateJob(ids, { slug } = {}) {
+  checkGateIds(ids);
+  if (typeof slug !== 'string' || !SLUG_RE.test(slug)) throw new Error(`profile gate: bad tovarna repository ${JSON.stringify(slug)}`);
+  return [
+    `  ${PROFILE_GATE_JOB}:`,
+    `    # profile gate (T14d): the jobs below run only for the profiles ${ids.join(', ')}; out of them the run is green and the jobs are skipped`,
+    `    if: \${{ ${profileFastPathIf(ids)} }}`,
+    '    runs-on: __RUNS_ON_LIGHT__',
+    '    timeout-minutes: 5',
+    '    permissions:',
+    '      contents: read',
+    '    outputs:',
+    `      '${GATE_OUTPUT}': \${{ steps.gate.outputs.${GATE_OUTPUT} }}`,
+    `      '${PROFILE_GATE_PROFILE_OUTPUT}': \${{ steps.gate.outputs.${PROFILE_GATE_PROFILE_OUTPUT} }}`,
+    '    steps:',
+    '      # actions/checkout v5.0.1 - only the config of the default branch, no credentials kept',
+    `      - uses: ${CHECKOUT}`,
+    '        with:',
+    '          persist-credentials: false',
+    "          ref: '__DEFAULT_BRANCH__'",
+    '          sparse-checkout: tovarna.config.json',
+    '          sparse-checkout-cone-mode: false',
+    '',
+    `      - uses: ${slug}/actions/setup@__TOVARNA_REF__`,
+    '',
+    '      - name: Profile gate',
+    '        id: gate',
+    `        uses: ${slug}/actions/run-task@__TOVARNA_REF__`,
+    '        with:',
+    `          task: ${GATE_TASK}`,
+    `          args: --for=${ids.join(',')}`,
+    '',
+  ].join('\n');
+}

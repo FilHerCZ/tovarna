@@ -1,0 +1,32 @@
+name: Setup checklist
+
+# Caller of the tovarna reusable workflow `tovarna-setup-check.yml` (T9h): the checklist issue of the installation (label `tovarna:setup`) ticks itself. Owns the triggers and `concurrency`.
+# Runs after every push to the default branch, on a manual run, when a repository label is created / edited / deleted and once a day (UTC; the cron is fixed, a check costs seconds).
+# Permissions are only `issues: write` + `contents: read`: what the workflow token cannot verify (environments, secrets, rulesets, admin rights) stays ⚠️ "verify by hand" with its URL, never a false ✅.
+# It switches ITSELF off: the checklist issue is closed (all done, or closed by a person) -> the job ends at once and does nothing. Reopen the issue to switch it on again.
+
+on:
+  push:
+    branches: [__DEFAULT_BRANCH__]
+  label:
+    types: [created, edited, deleted]
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: tovarna-setup-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    permissions:
+      contents: read
+      issues: write
+    uses: FilHerCZ/tovarna/.github/workflows/tovarna-setup-check.yml@__TOVARNA_REF__
+    with:
+      repo: __REPO__
+      runs-on-hosted: '__RUNS_ON_HOSTED__'
+      default-branch: __DEFAULT_BRANCH__
