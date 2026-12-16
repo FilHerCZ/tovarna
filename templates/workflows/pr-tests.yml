@@ -1,0 +1,23 @@
+name: PR Tests
+
+# Caller of the tovarna reusable workflow (PR tests by areas). Triggers as upstream: pull_request (never _target), draft and ready.
+on:
+  pull_request:
+    branches: [__DEFAULT_BRANCH__]
+    types: [opened, synchronize, reopened, ready_for_review]
+  # T12b2: the undo task starts the checks of the revert PR this way (a PR made by the workflow token does not start `pull_request`); the ref is the revert branch
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pr-tests:
+    permissions:
+      contents: read
+    uses: FilHerCZ/tovarna/.github/workflows/tovarna-pr-tests.yml@__TOVARNA_REF__
+    with:
+      repo: __REPO__
+      default-branch: __DEFAULT_BRANCH__
+      runs-on: '__RUNS_ON_GATE__'
+      install-command: '__INSTALL_COMMAND__'

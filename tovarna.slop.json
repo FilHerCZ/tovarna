@@ -1,0 +1,22 @@
+{
+  "forbiddenPaths": [
+    "docs/_runlog/**",
+    "docs/audit*/**",
+    "**/*-report.md",
+    "**/zapisnik*"
+  ],
+  "docGlobs": [
+    "**/*.md"
+  ],
+  "maxDocRatio": 1,
+  "minDocLines": 150,
+  "budgets": {
+    "docLinesTotal": {
+      "max": 6907,
+      "exclude": [
+        "templates/**",
+        ".tovarna/**"
+      ]
+    }
+  }
+}

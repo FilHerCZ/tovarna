@@ -1,0 +1,15 @@
+{
+  "slop.forbiddenPath": "Nový soubor {file} leží pod zakázanou cestou (slop.forbiddenPaths): pracovní poznámky, audity a reporty do repa nepatří. Smaž ho, sluč ho do existujícího dokumentu, nebo ho přesuň do popisu PR (průběh) či do issue (návrh). `slop-ok:` to nepovolí.",
+  "slop.ratchet": "Dokumentace má {lines} řádků, strop je {max} (budgets.docLinesTotal.max). Nejdřív zkrať nebo smaž dokumenty jinde; strop smí jen klesat. `slop-ok:` to nepovolí.",
+  "slop.ratio": "Rozpočet: {doc} přidaných řádků dokumentace a komentářů na {code} změněných řádků kódu (povoleno poměr {ratio} : 1 od {min} řádků). Zkrať to, přesuň text do popisu PR, nebo napiš do popisu PR řádek `slop-ok: <důvod>`.",
+  "slop.noReader": "Nový dokument {file} nemá čtenáře: neodkazuje na něj nic, co čtenář otevírá (kód, workflow, CLAUDE.md, README, šablona ani propojený dokument). Přidej odkaz z místa, kde ho čtenář najde, nebo obsah dej do popisu PR. `slop-ok:` to nepovolí.",
+  "slop.expiryMissing": "Výjimka slop.allowNoReader „{entry}“ nemá datum expirace (RRRR-MM-DD) v slop.allowNoReaderExpiry.",
+  "slop.expiryPast": "Výjimka slop.allowNoReader „{entry}“ expirovala {date}: odstraň ji (a obsah ukliď), nebo ji prodluž se schválením vlastníka.",
+  "slop.expiryFar": "Výjimka slop.allowNoReader „{entry}“ expiruje {date}, tedy za víc než {days} dní: zkrať ji.",
+  "slop.allowMax": "slop.allowNoReader má {count} výjimek, strop slop.allowNoReaderMax je {max}.",
+  "slop.hint": "Dokument smí vzniknout jen se čtenářem: napiš, kdo ho čte a kdy, a odkaž na něj z místa, kde ho najde. Průběh patří do popisu PR, návrh do issue.",
+  "uitokens.color": "{file}: barva napsaná natvrdo v UI (`{text}`). Použij token z design/tokens.json, nebo ho tam přidej v tomto PR se schválením designu.",
+  "uitokens.font": "{file}: písmo napsané natvrdo v UI (`{text}`). Použij token z design/tokens.json, nebo ho tam přidej v tomto PR se schválením designu.",
+  "uitokens.okShort": "Řádek `ui-tokens-ok:` v popisu PR potřebuje důvod aspoň o {min} slovech, jinak se nepočítá.",
+  "uitokens.hint": "Barvy a písma žijí jen v design/tokens.json (čte je starter). Výjimka: řádek `ui-tokens-ok: <důvod aspoň o 5 slovech>` v popisu PR; na samotné soubory tokenů neplatí."
+}

@@ -1,0 +1,41 @@
+name: Dispatcher tick (without a server)
+
+# Caller of the tovarna reusable workflow `tovarna-dispatch-tick.yml` (T6c, `dispatch.mode: actions`). Owns the triggers and `concurrency` (group `dispatch-tick`, one tick at a time, a started tick is never cancelled).
+# The cron is UTC and comes from `dispatch.actions.cron` (default every 15 minutes; every run costs Actions minutes - docs/servery.md has the estimate). Only the default branch (cron and a manual run from it).
+# `mode` (shadow / live) is read from `dispatch.actions.mode` of tovarna.config.json by the job itself. After a lost state the tick stays shadow until a person starts this workflow by hand with `confirm_state: true`.
+
+on:
+  schedule:
+    - cron: '__DISPATCH_CRON__'
+  workflow_dispatch:
+    inputs:
+      confirm_state:
+        description: "true = confirm that a lost / unclean state of the Dispatcher may be trusted again (first install: yes). Anything else = not confirmed, the tick stays shadow."
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: dispatch-tick
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      statuses: read
+      checks: read
+      actions: read
+    uses: FilHerCZ/tovarna/.github/workflows/tovarna-dispatch-tick.yml@__TOVARNA_REF__
+    with:
+      repo: __REPO__
+      runs-on-hosted: '__RUNS_ON_HOSTED__'
+      default-branch: __DEFAULT_BRANCH__
+      dispatch-environment: '__DISPATCH_ENVIRONMENT__'
+      confirm-state: ${{ format('{0}', github.event_name == 'workflow_dispatch' && inputs.confirm_state || 'false') }}
+    secrets:
+      TOVARNA_DISPATCH_ENV: ${{ secrets.TOVARNA_DISPATCH_ENV }}
+      TOVARNA_DISPATCH_GITHUB_TOKEN: ${{ secrets.TOVARNA_DISPATCH_GITHUB_TOKEN }}

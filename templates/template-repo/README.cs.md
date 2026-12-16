@@ -1,0 +1,45 @@
+# tovarna-start — vlastní softwarová továrna ve 3 krocích
+
+Tohle repozitář je **šablona**. Za pár minut z prázdného repozitáře na GitHubu udělá malou *továrnu*:
+napíšeš, co chceš, AI sessions odvedou práci a do projektu se nic nedostane bez tvého souhlasu. Terminál nepotřebuješ.
+
+[English](README.md)
+
+## 3 kroky
+
+**1. Klikni na „Use this template“.**
+Vpravo nahoře na téhle stránce je zelené tlačítko **Use this template** → **Create a new repository**. Vyber název (soukromé je v pořádku) a potvrď.
+Máš vlastní kopii. Zatím se nic neděje.
+
+**2. Vyplň formulář.**
+V novém repozitáři otevři **Issues** → **New issue** → **Instalace tovarny** → **Get started**. Jsou tam tři otázky a jedno nepovinné pole „Výsledek poradce“; výchozí hodnoty stačí, můžeš rovnou dát **Submit new issue**. Nevíš ještě, co stavět? Podívej se níže na „Nevíš, co postavit?“ a výsledek vlož do toho pole.
+Nepiš do něj žádné heslo ani klíč.
+
+**3. Vlož jeden token.**
+Za minutu dvě továrna napíše komentář pod tvé issue a založí druhé issue, **checklist**. Pro tebe je v něm přesně jeden řádek: v Claude založ Routine pro každou ze dvou rolí (implementátor, recenzent) a jejich id a tokeny vlož do **jednoho tajemství repozitáře** `TOVARNA_DISPATCH_ENV` (řádek odkazuje na stránku). To je jediné, co píšeš ty; klíč nikdy nepoputuje přes issue.
+Všechno ostatní v checklistu se odškrtává samo. Řádky označené ⚪ jsou volitelné zabezpečení navíc pro pokročilé (chráněná prostředí, pravidla hlavní větve) a nepočítají se: továrna běží i bez nich.
+
+## Nevíš, co postavit?
+
+Otevři prompt poradce ([česky](https://github.com/__SLUG__/blob/__REF__/templates/advisor/prompt.cs.md), [English](https://github.com/__SLUG__/blob/__REF__/templates/advisor/prompt.en.md), [Deutsch](https://github.com/__SLUG__/blob/__REF__/templates/advisor/prompt.de.md)), dej **Copy raw file** a vlož ho do nového chatu s Claude nebo ChatGPT (nástroje nejsou potřeba). Zeptá se nejvýš na 8 srozumitelných věcí (kdo appku použije, na čem, zda musí být v obchodě, kolik chceš platit), doporučí nejjednodušší vhodný druh appky a skončí blokem. Celý ten blok vlož do pole **Výsledek poradce** ve formuláři. Prázdné pole je v pořádku: továrna pak začne nejjednodušším druhem, webovou appkou, a později to můžeš změnit.
+
+## Tvůj pulpit
+
+Stránka s průvodcem, živým checklistem a tím, co právě dělá AI, na adrese `https://<tvoje-jmeno-na-githubu>.github.io/<tvuj-repozitar>/tovarna/` (objeví se, jakmile se web zveřejní na GitHub Pages). Odkaz najdeš v komentáři továrny pod formulářem. S terminálem otevře tutéž stránku `npx tovarna ui` na http://localhost:3000.
+
+## Kdo co dělá a proč
+
+- 🤖 **Továrna (GitHub Actions)** vytvoří soubory, štítky a pravidla projektu a napíše checklist. Používá jen token, který GitHub dává workflowu.
+- 🧠 **AI sessions (Claude)** vezmou úkol z issue, napíšou kód do draft pull requestu a sepíšou report. Nikdy nic neslučují.
+- 👤 **Ty** rozhoduješ: zadáváš úkoly a slučuješ. A uděláš jedinou věc, kterou token workflowu dělat nesmí: uložíš svůj token do Claude. Je to záměr: klíč nikdy nepoputuje přes issue.
+
+Máš nápad? **Issues** → **New issue** → **Co má appka umět?**. Role „Zadavatel“ z něj udělá malé úkoly pro AI a v komentáři ti řekne, jak nápad rozdělila (nebo se jednou zeptá, je-li nápad nejasný). Úkol, který sahá na něco citlivého (přihlašování, platby, nastavení továrny), čeká, dokud mu nedáš štítek `prompt:pripraveno`.
+
+## Omezení první verze
+
+- Práci dělá **Claude (Routines)**. ChatGPT / Codex a GitHub Copilot v téhle šabloně zatím nejsou: potřebují hodnoty, které začátečník v tuhle chvíli nemá. Použij pro ně klasickou instalaci příkazem `tovarna setup`.
+- Zapnuté jsou jen dvě role AI: **implementátor** a **recenzent** změn s nízkým rizikem. Opravář, dorovnání a hlídka jsou vypnuté (`"enabled": false` v `deploy/dispatch.json`); později zapneš změnou toho jednoho řádku.
+- Nasazování (Firebase a další) je vypnuté. Továrna jen staví, testuje a reviduje.
+- Šablona je připnutá na tovarnu **__REF__**. Nová verze šablony tvůj repozitář nezmění. Přechod na novější tovarnu zatím bez terminálu nejde (`tovarna sync`, viz `docs/`).
+
+Samotná tovarna: https://github.com/__SLUG__

@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "project": { "repo": "FilHerCZ/tovarna-dev", "defaultBranch": "main", "timezone": "Europe/Prague" },
+  "trust": { "actors": ["FilHerCZ"] },
+  "runners": { "control": "ubuntu-24.04", "gate": "ubuntu-24.04", "deploy": "ubuntu-24.04" },
+  "adapters": { "deploy": "none", "approve": "none", "notify": "console" },
+  "files": { "secretRotation": "tovarna.secret-rotation.json" }
+}

@@ -1,0 +1,99 @@
+name: tovarna PR tests
+
+# Reusable workflow (workflow_call), port of upstream pr-tests.yml (PR testy). Called from templates/workflows/pr-tests.yml.
+# PR areas are decided by the classifier of the DEFAULT BRANCH (trusted-classify: git archive of tovarna.config.json + files.*), not by the PR checkout:
+# a PR cannot change the rules by which it is tested. Runs `local-checks --full --areas ... --no-sibling --no-emulator` (no sibling repo, no emulator).
+# Security (as upstream): called from `pull_request` only (never _target), permissions contents: read, NO secrets, no id-token, no environment,
+# fork PRs are skipped, one run per PR. The runner comes from the caller (config.runners.gate); a self-hosted runner is the caller's decision.
+# T12b2 (#299): the caller may also be started by `workflow_dispatch` on a branch (the undo task does it for the revert PR: a PR opened with the workflow token does not start `pull_request` runs). The dispatch run
+# checks the branch HEAD (`github.sha`) and reports the same check `PR testy` on that commit, so the PR shows it. Same rights (contents: read), no secrets; a dispatch is possible only for people with write access.
+# Not carried over (project-specific): the node_modules cache restore (path list of the product; restore needs a SHA-pinned actions/cache - opt-in later).
+
+on:
+  workflow_call:
+    inputs:
+      repo:
+        description: Repository this workflow may run in (project.repo); any other repository skips the job.
+        type: string
+        required: true
+      default-branch:
+        description: Default branch (project.defaultBranch).
+        type: string
+        required: true
+      runs-on:
+        description: JSON of the runner label(s) (runners.gate), e.g. '"ubuntu-24.04"' or '["self-hosted","Linux"]'.
+        type: string
+        required: false
+        default: '"ubuntu-24.04"'
+      install-command:
+        description: Dependency install command of the project, run without secrets (set by the caller template, never by the PR).
+        type: string
+        required: false
+        default: 'npm ci --ignore-scripts --no-audit --no-fund'
+      timeout-minutes:
+        type: number
+        required: false
+        default: 30
+
+permissions:
+  contents: read
+
+jobs:
+  pr-tests:
+    name: PR testy
+    # Fork guard: code from a foreign repo never runs here. Repo guard: the project's own repository only (project.repo).
+    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && github.repository == inputs.repo && github.event.repository.full_name == github.repository && github.event.repository.fork == false && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      # actions/checkout v5.0.1 - the PR head, full history for the merge-base diff
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: FilHerCZ/tovarna/actions/setup@v0
+
+      - name: PR areas (classifier from the default branch)
+        id: cls
+        uses: FilHerCZ/tovarna/actions/trusted-classify@v0
+        with:
+          default-branch: ${{ inputs.default-branch }}
+
+      - name: Docs only -> no checks
+        if: steps.cls.outputs.kind == 'docs'
+        run: |
+          echo "### PR tests: class docs - no checks (green)" >> "$GITHUB_STEP_SUMMARY"
+
+      # Areas from the classifier output are validated ([a-z,] only) before use; nothing from the PR (title, branch) goes into `run:`.
+      - name: Check selection (summary)
+        id: sel
+        if: steps.cls.outputs.kind != 'docs'
+        env:
+          CLS_ALL: ${{ steps.cls.outputs.all }}
+          CLS_AREAS: ${{ steps.cls.outputs.areas }}
+        run: |
+          AREAS=all
+          if [ "$CLS_ALL" != true ] && [ -n "$CLS_AREAS" ]; then AREAS="$CLS_AREAS"; fi
+          case "$AREAS" in *[!a-z,]*) echo "::error::invalid areas: $AREAS"; exit 1;; esac
+          echo "areas=$AREAS" >> "$GITHUB_OUTPUT"
+          echo "### PR tests: areas $AREAS" >> "$GITHUB_STEP_SUMMARY"
+
+      # The install command comes from the caller template (inputs), through env, never interpolated; lifecycle scripts stay off in the default.
+      - name: Install dependencies
+        if: steps.cls.outputs.kind != 'docs'
+        env:
+          INSTALL_COMMAND: ${{ inputs.install-command }}
+        run: bash -ec "$INSTALL_COMMAND"
+
+      - name: Targeted checks (check:full by areas, no sibling repo, no emulator)
+        if: steps.cls.outputs.kind != 'docs'
+        uses: FilHerCZ/tovarna/actions/run-task@v0
+        with:
+          task: local-checks
+          args: --full --areas=${{ steps.sel.outputs.areas }} --no-sibling --no-emulator --retry-failed
+
+concurrency:
+  group: tovarna-pr-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true

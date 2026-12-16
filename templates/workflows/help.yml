@@ -1,0 +1,32 @@
+name: Help and failure explanation
+
+# Caller of the tovarna reusable workflow `tovarna-help.yml` (T10g2): the factory explains itself in plain words. Owns the triggers and `concurrency`.
+#   issues        a NEW issue made with the help form (label `tovarna:help`, installed to .github/ISSUE_TEMPLATE/) gets ONE comment: what the last failed run did and what to do
+#   workflow_run  after a factory workflow finished on the default branch: ONE issue "Something went wrong" (label `tovarna:failure`) is created / updated / closed when all pass again
+# Permissions: `issues: write` + `actions: read` + `contents: read`, no secret. No PR code runs; `workflow_run` passes on nothing of the triggering run (the reusable workflow checks out the default branch only).
+# The names in `workflows:` are the DISPLAY NAMES of the templates of the same names (keep them equal); a name of a workflow you did not install is harmless.
+
+on:
+  issues:
+    types: [opened]
+  workflow_run:
+    workflows: ['Captain - merge of ready PRs', 'Deploy window', 'Deploy functions', 'Deploy hosting', 'Default branch watcher (check:full after every merge)', 'Dispatcher tick (without a server)']
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: tovarna-help
+  cancel-in-progress: false
+
+jobs:
+  help:
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    uses: FilHerCZ/tovarna/.github/workflows/tovarna-help.yml@__TOVARNA_REF__
+    with:
+      repo: __REPO__
+      runs-on-hosted: '__RUNS_ON_HOSTED__'
+      default-branch: __DEFAULT_BRANCH__
