@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # RUNNERS: the repository variable CI_RUNS_ON (JSON) moves the tests of this repository to a self-hosted runner; unset = GitHub-hosted (as before).
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      # typescript (devDependency) for the symbol tests of deploy-firebase; tovarna has no runtime dependencies.
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      # T28f (#470): the tests of the Worker (own package, own lockfile; `check` = npm ci + npm test there).
+      - run: npm --prefix worker run check
+      # Workflow lint (syntax, expressions, action inputs); shellcheck findings are infos in ported scripts, so off here.
+      - run: pip install --quiet actionlint-py==1.7.12.25 && actionlint -shellcheck= -color .github/workflows/*.yml
+      # T10b (#252): the template repository is built (both languages) and its workflows (callers, bootstrap) are linted the same way; the tests build and install it offline as well.
+      - run: |
+          for lang in en cs; do
+            out="$RUNNER_TEMP/template-$lang"
+            node bin/tovarna.mjs template build --out "$out" --lang "$lang"
+            (cd "$out" && actionlint -shellcheck= -color .github/workflows/*.yml)
+          done
+      # T21a (#409): slop guard - a document only with a reader (forbidden paths, doc : code ratio, ratchet of the documentation lines in tovarna.slop.json).
+      # The PR description reaches the script only through the environment (`slop-ok:` line), never through a command line.
+      - run: node core/gate/bin/slop-guard.mjs --config tovarna.slop.json --base origin/main
+        env:
+          SLOP_PR_BODY: ${{ github.event.pull_request.body }}
+      # T9b (#236): the two gates over the copy of the upstream are gone with the copy (the coupling of the upstream is measured in the catch-up, docs/dorovnani.md).
+      - run: node scripts/coupling/coupling-check.mjs --root core --max-file docs/vazby.json --max-key core
+      - run: node scripts/coupling/coupling-check.mjs --root bin --max-file docs/vazby.json --max-key bin
+      # T7c: the message catalogs hold texts, not code, so the gate would not see an identity of the upstream project that moved there.
+      - run: node scripts/coupling/coupling-check.mjs --root locales --max-file docs/vazby.json --max-key locales
+      - run: node scripts/coupling/coupling-check.mjs --root adapters/deploy-none --max-file docs/vazby.json --max-key adapters
+      - run: node scripts/coupling/coupling-check.mjs --root adapters/deploy-command --max-file docs/vazby.json --max-key adapters
+      - run: node scripts/coupling/coupling-check.mjs --root adapters/deploy-pages --max-file docs/vazby.json --max-key adapters
+      - run: node scripts/coupling/coupling-check.mjs --root adapters/approve-none --max-file docs/vazby.json --max-key adapters
+      - run: node scripts/coupling/coupling-check.mjs --root adapters/notify-console --max-file docs/vazby.json --max-key adapters
+      - run: node scripts/coupling/coupling-check.mjs --root adapters/notify-webhook --max-file docs/vazby.json --max-key adapters
+      - run: node scripts/coupling/coupling-check.mjs --root adapters/build-none --max-file docs/vazby.json --max-key adapters
+      - run: node scripts/coupling/coupling-check.mjs --root adapters/build-codemagic --max-file docs/vazby.json --max-key adapters
+      - run: node scripts/coupling/coupling-check.mjs --root adapters/build-eas --max-file docs/vazby.json --max-key adapters
+      - run: node scripts/coupling/coupling-check.mjs --root adapters/sessions-none --max-file docs/vazby.json --max-key adapters
+      - run: node scripts/coupling/coupling-check.mjs --root adapters/sessions-claude-routines --max-file docs/vazby.json --max-key adapters
+      - run: node scripts/coupling/coupling-check.mjs --root adapters/sessions-codex --max-file docs/vazby.json --max-key adapters
+      - run: node scripts/coupling/coupling-check.mjs --root adapters/sessions-agent-cli --max-file docs/vazby.json --max-key adapters
+      - run: node scripts/coupling/coupling-check.mjs --root adapters/sessions-github-copilot --max-file docs/vazby.json --max-key adapters
+      - run: node scripts/coupling/coupling-check.mjs --root scripts/workflows --exclude-tests --max-file docs/vazby.json --max-key core
+      # T2l5: the server templates (systemd units, install / update scripts) hold placeholders only - no project identity, no fixed server path.
+      - run: node scripts/coupling/coupling-check.mjs --root templates/server --max-file docs/vazby.json --max-key core
+      - run: node scripts/coupling/coupling-check.mjs --root adapters/deploy-firebase --max-file docs/vazby.json --max-key adapters-firebase
+      - run: node scripts/coupling/coupling-check.mjs --root adapters/notify-telegram --max-file docs/vazby.json --max-key adapters-telegram
+      - run: node scripts/coupling/coupling-check.mjs --root adapters/approve-telegram --max-file docs/vazby.json --max-key adapters-telegram
+      # T2g1: the security gates run over tovarna itself (core/security instead of the import mirror). The secret scan of the real tree is the test
+      # "real repo tree is clean" in npm test (a scan root needs a tovarna.config.json, which the repo root does not have).
+      - run: node core/security/bin/secret-scan.mjs --self-test
+      - run: node core/security/bin/deps-audit.mjs --self-test

@@ -1,0 +1,6 @@
+{
+  "changes.one": "Tahle změna se týká 1 souboru.",
+  "changes.many": "Tahle změna se týká {n} souborů.",
+  "changes.unknown": "Továrna nedokázala spočítat soubory této změny. Otevři ji na GitHubu a podívej se.",
+  "ask.summary": "Stavím projekt {name} (typ appky: {profile}) v softwarové továrně tovarna na GitHubu ({repo}). Chtěl(a) bych poradit, co postavit dál."
+}

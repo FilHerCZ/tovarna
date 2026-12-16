@@ -1,0 +1,29 @@
+name: Tovarna update
+
+# Caller of the tovarna reusable workflow `tovarna-update.yml` (T12c): once a week it checks whether a newer tovarna exists and tells you in plain words (ONE issue "New tovarna version" with
+# the changelog and the clicks). The automatic token may not change `.github/workflows/`, so by default you confirm the change yourself. Optional: add the secret TOVARNA_UPDATE_TOKEN (a token that may
+# change workflows) and the same run opens a ready pull request instead. Owns the triggers and `concurrency`. The cron is UTC; a manual run: Actions -> Tovarna update -> Run workflow.
+
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: tovarna-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    permissions:
+      contents: read
+      issues: write
+    uses: moodal-sro/tovarna/.github/workflows/tovarna-update.yml@__TOVARNA_REF__
+    with:
+      repo: __REPO__
+      runs-on-hosted: '__RUNS_ON_HOSTED__'
+      default-branch: __DEFAULT_BRANCH__
+    secrets:
+      UPDATE_TOKEN: ${{ secrets.TOVARNA_UPDATE_TOKEN }}

@@ -1,0 +1,6 @@
+{
+  "changes.one": "This change touches 1 file.",
+  "changes.many": "This change touches {n} files.",
+  "changes.unknown": "The factory could not count the files of this change. Open it on GitHub to see them.",
+  "ask.summary": "I am building the project {name} (app type: {profile}) with the software factory tovarna on GitHub ({repo}). I would like advice on what to build next."
+}

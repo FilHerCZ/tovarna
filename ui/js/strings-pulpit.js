@@ -1,0 +1,96 @@
+// ui/js/strings-pulpit.js — the texts of the Pulpit cards "Usage" (T23a #418, T23b #452) and "Passed on the first try" (T23b), English, Czech and German.
+// A classic script (browser: window.TovarnaStringsPulpit, loaded BEFORE strings.js, which merges it into its catalogs) and a CommonJS module (tests). Split out of strings.js to keep both files under 350 lines.
+// Short texts for a beginner, no jargon, no money (the page is public). A test pins that the three languages have exactly the same keys.
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.TovarnaStringsPulpit = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  var en = {
+    'usage.heading': 'Usage',
+    'usage.week': 'This week: {runs} sessions on {tasks} tasks',
+    'usage.total': 'Together: {pct} % of the weekly limit, {tokens} tokens',
+    'usage.average': 'Average per task: {pct} % of the weekly limit, {tokens} tokens',
+    'usage.estimated': 'Estimated from the weekly limit, split over sessions that ran at the same time.',
+    'usage.topHeading': 'Most expensive tasks',
+    'usage.top.item': '{kind} #{n} · {roles} · {runs} rounds · {value}',
+    'usage.unit.pctWeek': '% of the week',
+    'usage.unit.tokens': 'tokens',
+    'usage.limit': 'This week you have used {pct} % of your weekly limit.',
+    'usage.limit.unknown': 'It is not clear yet how much of the weekly limit is used.',
+    'usage.limit.bar': 'Used of the weekly limit',
+    'usage.trend.heading': 'Last 4 weeks',
+    'usage.trend.caption': 'Share of the weekly limit used in each of the last 4 weeks, and the average per task.',
+    'usage.trend.week': 'Week from {date}',
+    'usage.trend.row': '{pct} % in total · {avg} % per task',
+    'usage.trend.rowTokens': '{tokens} tokens in total · {avg} tokens per task',
+    'usage.trend.none': 'no tasks',
+    'usage.trend.bar': 'Used of the weekly limit, week from {date}',
+    'firstpass.heading': 'Passed on the first try',
+    'firstpass.empty': 'No data yet. It fills in once the factory has finished a few tasks.',
+    'firstpass.hint': 'A task passed on the first try when it was merged after one round of review and nobody had to stop it.',
+    'firstpass.days7': 'Last 7 days',
+    'firstpass.days30': 'Last 30 days',
+    'firstpass.line': '{label}: {pct} % ({done} of {tasks} tasks)',
+    'firstpass.none': '{label}: no tasks',
+    'firstpass.bar': 'Passed on the first try, {label}'
+  };
+  var cs = {
+    'usage.heading': 'Spotřeba',
+    'usage.week': 'Tento týden: {runs} sessions na {tasks} zadáních',
+    'usage.total': 'Dohromady: {pct} % týdenního limitu, {tokens} tokenů',
+    'usage.average': 'Průměr na zadání: {pct} % týdenního limitu, {tokens} tokenů',
+    'usage.estimated': 'Odhad z týdenního limitu, rozdělený mezi sessions, které běžely ve stejnou dobu.',
+    'usage.topHeading': 'Nejdražší zadání',
+    'usage.top.item': '{kind} #{n} · {roles} · {runs} kol · {value}',
+    'usage.unit.pctWeek': '% týdne',
+    'usage.unit.tokens': 'tokenů',
+    'usage.limit': 'Tento týden se spotřebovalo {pct} % týdenního limitu.',
+    'usage.limit.unknown': 'Zatím není jasné, kolik týdenního limitu je spotřebováno.',
+    'usage.limit.bar': 'Spotřebováno z týdenního limitu',
+    'usage.trend.heading': 'Poslední 4 týdny',
+    'usage.trend.caption': 'Kolik týdenního limitu se spotřebovalo v každém z posledních 4 týdnů a kolik v průměru na zadání.',
+    'usage.trend.week': 'Týden od {date}',
+    'usage.trend.row': '{pct} % celkem · {avg} % na zadání',
+    'usage.trend.rowTokens': '{tokens} tokenů celkem · {avg} tokenů na zadání',
+    'usage.trend.none': 'žádná zadání',
+    'usage.trend.bar': 'Spotřebováno z týdenního limitu, týden od {date}',
+    'firstpass.heading': 'Prošlo napoprvé',
+    'firstpass.empty': 'Zatím bez dat. Doplní se, až továrna dokončí pár zadání.',
+    'firstpass.hint': 'Zadání prošlo napoprvé, když se sloučilo po jednom kole kontroly a nikdo ho nemusel zastavit.',
+    'firstpass.days7': 'Posledních 7 dní',
+    'firstpass.days30': 'Posledních 30 dní',
+    'firstpass.line': '{label}: {pct} % ({done} ze {tasks} zadání)',
+    'firstpass.none': '{label}: žádná zadání',
+    'firstpass.bar': 'Prošlo napoprvé, {label}'
+  };
+  var de = {
+    'usage.heading': 'Verbrauch',
+    'usage.week': 'Diese Woche: {runs} Sessions bei {tasks} Aufgaben',
+    'usage.total': 'Zusammen: {pct} % des Wochenlimits, {tokens} Tokens',
+    'usage.average': 'Durchschnitt pro Aufgabe: {pct} % des Wochenlimits, {tokens} Tokens',
+    'usage.estimated': 'Geschätzt aus dem Wochenlimit, aufgeteilt auf Sessions, die gleichzeitig liefen.',
+    'usage.topHeading': 'Teuerste Aufgaben',
+    'usage.top.item': '{kind} #{n} · {roles} · {runs} Runden · {value}',
+    'usage.unit.pctWeek': '% der Woche',
+    'usage.unit.tokens': 'Tokens',
+    'usage.limit': 'Diese Woche hast du {pct} % deines Wochenlimits verbraucht.',
+    'usage.limit.unknown': 'Es ist noch unklar, wie viel vom Wochenlimit verbraucht ist.',
+    'usage.limit.bar': 'Vom Wochenlimit verbraucht',
+    'usage.trend.heading': 'Letzte 4 Wochen',
+    'usage.trend.caption': 'Anteil des Wochenlimits, der in jeder der letzten 4 Wochen verbraucht wurde, und der Durchschnitt pro Aufgabe.',
+    'usage.trend.week': 'Woche ab {date}',
+    'usage.trend.row': '{pct} % insgesamt · {avg} % pro Aufgabe',
+    'usage.trend.rowTokens': '{tokens} Tokens insgesamt · {avg} Tokens pro Aufgabe',
+    'usage.trend.none': 'keine Aufgaben',
+    'usage.trend.bar': 'Vom Wochenlimit verbraucht, Woche ab {date}',
+    'firstpass.heading': 'Beim ersten Mal durchgegangen',
+    'firstpass.empty': 'Noch keine Daten. Sie füllen sich, sobald die Fabrik ein paar Aufgaben abgeschlossen hat.',
+    'firstpass.hint': 'Eine Aufgabe ging beim ersten Mal durch, wenn sie nach einer Prüfrunde übernommen wurde und niemand sie stoppen musste.',
+    'firstpass.days7': 'Letzte 7 Tage',
+    'firstpass.days30': 'Letzte 30 Tage',
+    'firstpass.line': '{label}: {pct} % ({done} von {tasks} Aufgaben)',
+    'firstpass.none': '{label}: keine Aufgaben',
+    'firstpass.bar': 'Beim ersten Mal durchgegangen, {label}'
+  };
+  return { en: en, cs: cs, de: de };
+});

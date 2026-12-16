@@ -1,0 +1,168 @@
+// wizard/js/render.js — the pure function `render(state, dict, cfg)` -> an HTML string of the current screen (T28c, #467). No DOM, no network, no storage.
+// Every value from the state is escaped; a link is shown only when it is a plain https link. The starting code field is `type=password`, `autocomplete=off` and never gets a `value`.
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./model.js'));
+  else root.WizardRender = factory(root.WizardModel);
+})(typeof self !== 'undefined' ? self : this, function (M) {
+  'use strict';
+
+  var LANG_NAMES = { en: 'English', cs: 'Čeština', de: 'Deutsch' };
+
+  function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function makeTr(dict) {
+    return function (key, vars) {
+      var text = dict && typeof dict[key] === 'string' ? dict[key] : key;
+      return text.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, function (m, k) { return vars && vars[k] != null ? String(vars[k]) : m; });
+    };
+  }
+  /** `sameTab`: the link leaves this tab (the install page returns to the wizard through the OAuth redirect; the draft and the session live in THIS tab's sessionStorage). */
+  function link(url, cls, label, attrs, sameTab) {
+    var safe = M.safeUrl(url);
+    return safe ? '<a class="' + cls + '" href="' + esc(safe) + '"' + (sameTab ? ' rel="noopener noreferrer"' : ' target="_blank" rel="noopener noreferrer"') + (attrs || '') + '>' + esc(label) + '</a>' : '';
+  }
+  function fieldError(state, tr, name) {
+    var code = state.errors && state.errors[name];
+    return code ? '<p class="err" id="err-' + name + '" role="alert">' + esc(tr('err.field.' + code)) + '</p>' : '';
+  }
+  function describedBy(state, name, hintId) {
+    var ids = [];
+    if (hintId) ids.push(hintId);
+    if (state.errors && state.errors[name]) ids.push('err-' + name);
+    return ids.length ? ' aria-describedby="' + ids.join(' ') + '"' : '';
+  }
+  function input(state, tr, o) {
+    var invalid = state.errors && state.errors[o.name] ? ' aria-invalid="true"' : '';
+    var tag = o.area
+      ? '<textarea id="f-' + o.name + '" data-field="' + o.name + '" rows="3" maxlength="' + (o.max || 300) + '"' + invalid + describedBy(state, o.name, o.hint ? 'hint-' + o.name : '') + '>' + esc(o.value) + '</textarea>'
+      : '<input id="f-' + o.name + '" data-field="' + o.name + '" type="' + (o.type || 'text') + '"' + (o.type === 'password' ? ' autocomplete="off" autocapitalize="off" spellcheck="false"' : ' autocomplete="off"')
+        + (o.type === 'password' ? '' : ' value="' + esc(o.value) + '"') + (o.placeholder ? ' placeholder="' + esc(o.placeholder) + '"' : '') + invalid + describedBy(state, o.name, o.hint ? 'hint-' + o.name : '') + '>';
+    return '<div class="field"><label for="f-' + o.name + '">' + esc(tr(o.label)) + '</label>' + (o.hint ? '<p class="hint" id="hint-' + o.name + '">' + esc(tr(o.hint)) + '</p>' : '') + tag + fieldError(state, tr, o.name) + '</div>';
+  }
+  function nav(tr, o) {
+    return '<div class="nav">' + (o.back ? '<button type="button" class="ghost" data-action="back">' + esc(tr('nav.back')) + '</button>' : '<span></span>')
+      + (o.next ? '<button type="button" class="primary" data-action="' + o.next + '"' + (o.disabled ? ' disabled' : '') + '>' + esc(tr(o.label || 'nav.next')) + '</button>' : '') + '</div>';
+  }
+  function problem(state, tr) { return state.problem ? '<p class="problem" role="alert">' + esc(tr(state.problem)) + '</p>' : ''; }
+
+  function stepper(state, tr) {
+    var n = M.SCREENS.indexOf(state.screen);
+    var items = M.SCREENS.map(function (id, i) {
+      return '<li' + (i === n ? ' aria-current="step"' : '') + ' class="' + (i < n ? 'done' : i === n ? 'now' : 'todo') + '">' + esc(tr('step.' + id)) + '</li>';
+    }).join('');
+    return '<p class="count">' + esc(tr('step.of', { n: n + 1, total: M.SCREENS.length })) + '</p><ol class="steps" aria-label="' + esc(tr('title')) + '">' + items + '</ol>';
+  }
+
+  function intro(state, tr) {
+    var langs = M.LANGS.map(function (l) { return '<option value="' + l + '"' + (l === state.lang ? ' selected' : '') + '>' + esc(LANG_NAMES[l]) + '</option>'; }).join('');
+    return '<h2>' + esc(tr('intro.title')) + '</h2><p class="lead">' + esc(tr('intro.lead')) + '</p><ul class="points"><li>' + esc(tr('intro.point1')) + '</li><li>' + esc(tr('intro.point2')) + '</li><li>' + esc(tr('intro.point3')) + '</li></ul>'
+      + '<div class="field"><label for="f-lang">' + esc(tr('intro.lang')) + '</label><select id="f-lang" data-field="lang">' + langs + '</select></div>' + nav(tr, { next: 'next', label: 'nav.start' });
+  }
+
+  function project(state, tr, cfg) {
+    var p = state.project;
+    var look = p.lookup || {};
+    var out = '<h2>' + esc(tr('project.title')) + '</h2><p class="lead">' + esc(tr('project.lead')) + '</p>' + problem(state, tr);
+    if (!state.login) return out + '<a class="primary btn" data-action="login" href="' + esc(cfg.loginUrl || '#') + '">' + esc(tr('project.login')) + '</a>' + nav(tr, { back: true });
+    out += '<p class="signed">' + esc(tr('project.signedIn', { login: state.login })) + '</p>'
+      + input(state, tr, { name: 'repoName', label: 'project.name.label', hint: 'project.name.hint', value: p.name });
+    var nameOk = !M.repoProblem(p.name);
+    var createUrl = nameOk ? M.createRepoUrl(cfg, state.login, p.name) : '';
+    out += '<section class="card"><h3>' + esc(tr('project.step1.title')) + '</h3><p>' + esc(tr('project.step1.text')) + '</p>'
+      + (createUrl ? link(createUrl, 'primary btn', tr('project.step1.button'), ' data-action="open-create"') : '<button type="button" class="primary" disabled>' + esc(tr('project.step1.button')) + '</button>')
+      + (look.exists ? '<p class="ok" aria-label="OK">✓</p>' : (p.waiting ? '<p class="wait" role="status">' + esc(tr('project.waiting.repo')) + '</p>' : '')) + '</section>';
+    if (look.exists) {
+      out += '<section class="card"><h3>' + esc(tr('project.step2.title')) + '</h3><p>' + esc(tr('project.step2.text')) + '</p>'
+        + (look.appInstalled ? '<p class="ok">✓ ' + esc(tr('project.ready')) + '</p>' : link(look.installUrl, 'primary btn', tr('project.step2.button'), ' data-action="open-install"', true) + '<p class="wait" role="status">' + esc(tr('project.waiting.app')) + '</p>') + '</section>';
+    }
+    return out + nav(tr, { back: true, next: 'next', disabled: !(look.exists && look.appInstalled) });
+  }
+
+  function build(state, tr, cfg) {
+    var b = state.build;
+    var cards = M.KINDS.map(function (k) {
+      var on = b.kind === k;
+      return '<label class="card choice' + (on ? ' on' : '') + '"><input type="radio" name="kind" data-field="kind" value="' + k + '"' + (on ? ' checked' : '') + '><span class="ct">' + esc(tr('build.kind.' + k + '.title')) + (k === M.RECOMMENDED_KIND ? ' <em class="tag">' + esc(tr('build.kind.recommended')) + '</em>' : '') + '</span><span class="cx">' + esc(tr('build.kind.' + k + '.text')) + '</span></label>';
+    }).join('');
+    var advisor = '<section class="card"><h3>' + esc(tr('build.advisor.title')) + '</h3><p>' + esc(tr('build.advisor.text')) + '</p><div class="row">'
+      + link(cfg.claudeUrl, 'ghost btn', tr('build.advisor.claude')) + link(cfg.chatgptUrl, 'ghost btn', tr('build.advisor.chatgpt'))
+      + '<button type="button" class="ghost" data-action="copy-brief">' + esc(tr('build.advisor.copy')) + '</button></div>'
+      + (state.briefNote ? '<p class="hint" role="status">' + esc(tr(state.briefNote)) + '</p>' : '')
+      + '<div class="field"><label for="f-advisorText">' + esc(tr('build.paste.label')) + '</label><textarea id="f-advisorText" data-field="advisorText" rows="5" maxlength="20000">' + esc(state.advisorText) + '</textarea></div>'
+      + '<button type="button" class="ghost" data-action="use-advisor">' + esc(tr('build.paste.button')) + '</button>'
+      + (state.advisorError ? '<p class="err" role="alert">' + esc(tr('build.paste.err', { code: state.advisorError.code, path: state.advisorError.path ? ' ' + state.advisorError.path : '' })) + '</p>' : '')
+      + (state.advisorOk ? '<p class="ok" role="status">' + esc(tr('build.paste.ok')) + '</p>' : '') + '</section>';
+    return '<h2>' + esc(tr('build.title')) + '</h2><p class="lead">' + esc(tr('build.lead')) + '</p>' + problem(state, tr) + advisor
+      + input(state, tr, { name: 'name', label: 'build.name.label', value: b.name })
+      + '<fieldset class="field"><legend>' + esc(tr('build.kind.label')) + '</legend><div class="cards">' + cards + '</div>' + fieldError(state, tr, 'kind') + '</fieldset>'
+      + input(state, tr, { name: 'description', label: 'build.description.label', value: b.description, area: true })
+      + input(state, tr, { name: 'firstWin', label: 'build.firstWin.label', value: b.firstWin, area: true })
+      + nav(tr, { back: true, next: 'next' });
+  }
+
+  function look(state, tr) {
+    var l = state.look;
+    var modes = M.LOOKS.map(function (m) {
+      var on = l.mode === m;
+      return '<label class="card choice' + (on ? ' on' : '') + '"><input type="radio" name="look" data-field="lookMode" value="' + m + '"' + (on ? ' checked' : '') + '><span class="ct">' + esc(tr('look.' + m + '.title')) + '</span><span class="cx">' + esc(tr('look.' + m + '.text')) + '</span></label>';
+    }).join('');
+    var detail = '';
+    if (l.mode === 'colors') detail = input(state, tr, { name: 'primary', label: 'look.primary.label', value: l.primary, placeholder: '#6b9080' });
+    if (l.mode === 'link') detail = input(state, tr, { name: 'link', label: 'look.link.label', value: l.link, type: 'url', placeholder: 'https://' });
+    if (l.mode === 'images') detail = '<p class="hint">' + esc(tr('look.images.hint')) + '</p>' + input(state, tr, { name: 'note', label: 'look.note.label', value: l.note, area: true });
+    var color = l.mode === 'colors' && /^#[0-9a-fA-F]{6}$/.test(String(l.primary).trim()) ? String(l.primary).trim() : '';
+    var preview = '<section class="preview" data-preview-color="' + esc(color) + '" aria-label="' + esc(tr('look.preview.title')) + '"><h3>' + esc(tr('look.preview.title')) + '</h3><div class="mock"><div class="bar">' + esc(tr('look.preview.sample')) + '</div><div class="body"><span class="btn-mock">' + esc(tr('look.preview.button')) + '</span></div></div></section>';
+    return '<h2>' + esc(tr('look.title')) + '</h2><p class="lead">' + esc(tr('look.lead')) + '</p><div class="cards two">' + modes + '</div>' + detail + preview + nav(tr, { back: true, next: 'next' });
+  }
+
+  function ai(state, tr, cfg) {
+    var a = state.ai;
+    var claude = a.choice === 'claude';
+    var pick = ['claude', 'chatgpt'].map(function (k) {
+      var on = a.choice === k;
+      return '<label class="card choice' + (on ? ' on' : '') + '"><input type="radio" name="ai" data-field="aiChoice" value="' + k + '"' + (on ? ' checked' : '') + '><span class="ct">' + esc(tr('ai.' + k + '.title')) + (k === 'chatgpt' ? ' <em class="tag">' + esc(tr('ai.chatgpt.soon')) + '</em>' : '') + '</span><span class="cx">' + esc(tr('ai.' + k + '.text')) + '</span></label>';
+    }).join('');
+    var body;
+    if (claude) {
+      body = '<ol class="how"><li>' + esc(tr('ai.claude.step1')) + '</li><li>' + esc(tr('ai.claude.step2')) + '<div class="row"><button type="button" class="ghost" data-action="copy-routine">' + esc(tr('ai.routine.copy')) + '</button></div>'
+        + (state.routineNote ? '<p class="hint" role="status">' + esc(tr(state.routineNote)) + '</p>' : '') + '</li><li>' + esc(tr('ai.claude.step3')) + '</li><li>' + esc(tr('ai.claude.step4')) + '</li></ol>'
+        + input(state, tr, { name: 'routineUrl', label: 'ai.routineUrl.label', value: a.routineUrl, type: 'url', placeholder: 'https://' })
+        + input(state, tr, { name: 'token', label: 'ai.token.label', hint: 'ai.token.hint', value: '', type: 'password' });
+    } else body = '<p>' + esc(tr('ai.chatgpt.soon')) + '</p>' + link(cfg.chatgptBranchUrl, 'ghost btn', tr('ai.chatgpt.branch'));
+    return '<h2>' + esc(tr('ai.title')) + '</h2><p class="lead">' + esc(tr('ai.lead')) + '</p>' + problem(state, tr) + '<div class="cards two">' + pick + '</div>' + body
+      + nav(tr, { back: true, next: claude ? 'submit' : '', label: 'ai.submit' });
+  }
+
+  function building(state, tr, cfg) {
+    var pr = state.progress;
+    var list = pr && pr.steps ? pr.steps : [];
+    var failed = list.some(function (s) { return s.state === 'failed'; });
+    var allDone = list.length > 0 && list.every(function (s) { return s.state === 'done'; });
+    var steps = list.map(function (s) {
+      var st = ['pending', 'running', 'done', 'failed'].indexOf(s.state) >= 0 ? s.state : 'pending';
+      return '<li class="' + st + '"><span>' + esc(tr('building.step.' + s.id)) + '</span><b>' + esc(tr('building.state.' + st)) + '</b></li>';
+    }).join('');
+    // the backend sends the dashboard address from the start (it is only the address it WILL have): the link appears when every step is done
+    var failure = failed ? '<section class="card failure" role="alert"><h3>' + esc(tr('building.failed.title')) + '</h3><p>' + esc(tr('building.failed.text')) + '</p>'
+      + link(state.issueUrl || M.repoIssuesUrl(state.login, state.project.name), 'primary btn', tr('building.failed.help')) + '</section>' : '';
+    return '<h2>' + esc(tr('building.title')) + '</h2><p class="lead">' + esc(tr('building.lead')) + '</p>' + problem(state, tr) + '<ul class="progress" role="status" aria-live="polite">' + steps + '</ul>' + failure
+      + (allDone && pr.pulpitUrl ? link(pr.pulpitUrl, 'primary btn', tr('building.pulpit')) : '') + (state.issueUrl ? '<p>' + link(state.issueUrl, 'ghost btn', tr('building.issue')) + '</p>' : '');
+  }
+
+  var SCREEN = { intro: intro, project: project, build: build, look: look, ai: ai, building: building };
+
+  /** @param {object} state see WizardModel.initialState @param {object} dict catalog of one language (locales/<lang>/wizard.json) @param {object} cfg config.json + `loginUrl` */
+  function render(state, dict, cfg) {
+    var tr = makeTr(dict);
+    return stepper(state, tr) + '<section class="screen" id="screen-' + state.screen + '">' + SCREEN[state.screen](state, tr, cfg || {}) + '</section>';
+  }
+
+  /** Every catalog key the renderer may ask for (a test pins that each exists in all languages). */
+  function usedKeys(src) {
+    var keys = {};
+    String(src).replace(/tr\('([A-Za-z0-9_.-]+)'/g, function (m, k) { keys[k] = 1; return m; });
+    String(src).replace(/(?:label|hint): '([a-z]+\.[A-Za-z0-9_.-]+)'/g, function (m, k) { keys[k] = 1; return m; });
+    return Object.keys(keys);
+  }
+
+  return { render: render, esc: esc, makeTr: makeTr, usedKeys: usedKeys, LANG_NAMES: LANG_NAMES };
+});

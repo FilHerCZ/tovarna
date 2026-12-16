@@ -1,0 +1,74 @@
+name: tovarna CI manual
+
+# Reusable workflow (workflow_call), port of the upstream manual CI workflow: build + tests of the whole project on a runner chosen by the project
+# (upstream: a self-hosted runner). The caller template triggers it ONLY by workflow_dispatch - never by pull_request or push: a self-hosted runner
+# is a machine GitHub does not own, an automatic trigger from a PR would run code from a foreign branch on it.
+# NO DEPLOY AND NO SECRETS: no secrets, no cloud login, no id-token, no environment; it only builds and tests (emulator project demo-*).
+# Generalisation: the PM-specific build steps (codebases, vendor-core, rules tests) are the project's own `check:full` list (files.localChecks),
+# run by local-checks with the same flags as upstream's full run; the install command is an input of the caller template.
+
+on:
+  workflow_call:
+    inputs:
+      repo:
+        description: Repository this workflow may run in (project.repo).
+        type: string
+        required: true
+      default-branch:
+        description: Default branch (project.defaultBranch); the checks list is taken from its tree as in the PR tests.
+        type: string
+        required: true
+      runs-on:
+        description: JSON of the runner label(s), e.g. '["self-hosted","Linux","ARM64"]'.
+        type: string
+        required: false
+        default: '"ubuntu-24.04"'
+      install-command:
+        description: Dependency install command of the project (set by the caller template).
+        type: string
+        required: false
+        default: 'npm ci --ignore-scripts --no-audit --no-fund'
+      timeout-minutes:
+        type: number
+        required: false
+        default: 45
+
+permissions:
+  contents: read
+
+# One run at a time: the runner has limits and a half-built tree must not be interrupted by a new run.
+concurrency:
+  group: tovarna-ci-manual
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build + tests (manual)
+    if: ${{ github.repository == inputs.repo && github.event.repository.full_name == github.repository && github.event.repository.fork == false && github.ref == format('refs/heads/{0}', inputs.default-branch) }}
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      # actions/checkout v5.0.1
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+
+      - uses: moodal-sro/tovarna/actions/setup@v0
+
+      - name: Environment diagnostics
+        run: |
+          node -v
+          npm -v
+          uname -m
+          df -h .
+
+      - name: Install dependencies
+        env:
+          INSTALL_COMMAND: ${{ inputs.install-command }}
+        run: bash -ec "$INSTALL_COMMAND"
+
+      - name: Full checks (check:full, no sibling repo, no emulator)
+        uses: moodal-sro/tovarna/actions/run-task@v0
+        with:
+          task: local-checks
+          args: --full --no-sibling --no-emulator

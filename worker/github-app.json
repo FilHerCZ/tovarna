@@ -1,0 +1,17 @@
+{
+  "name": "tovarna-wizard",
+  "url": "SET_WIZARD_URL",
+  "description": "Installed on ONE repository you created from tovarna-start: opens the installation issue and stores the start code of your routine as a repository secret.",
+  "callback_urls": ["SET_WORKER_ORIGIN/api/callback"],
+  "request_oauth_on_install": true,
+  "setup_on_update": false,
+  "public": true,
+  "default_permissions": {
+    "actions": "read",
+    "contents": "read",
+    "issues": "write",
+    "secrets": "write",
+    "metadata": "read"
+  },
+  "default_events": []
+}

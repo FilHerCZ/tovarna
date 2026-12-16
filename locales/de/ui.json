@@ -1,0 +1,6 @@
+{
+  "changes.one": "Diese Änderung betrifft 1 Datei.",
+  "changes.many": "Diese Änderung betrifft {n} Dateien.",
+  "changes.unknown": "Die Fabrik konnte die Dateien dieser Änderung nicht zählen. Öffne sie auf GitHub, um sie zu sehen.",
+  "ask.summary": "Ich baue das Projekt {name} (App-Typ: {profile}) mit der Software-Fabrik tovarna auf GitHub ({repo}). Ich hätte gern einen Rat, was ich als Nächstes bauen soll."
+}

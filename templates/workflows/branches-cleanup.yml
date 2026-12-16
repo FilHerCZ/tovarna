@@ -1,0 +1,33 @@
+name: Branches cleanup
+
+# Caller of the tovarna reusable workflow `tovarna-branches-cleanup.yml` (upstream branches-cleanup.yml, VETVE-AUTO-1). Owns the triggers and `concurrency` (group `branches-cleanup`).
+# The cron is `workflows.branchesCleanup.cron` of tovarna.config.json (GitHub cron is UTC; the default 02:40 UTC = 03:40 in winter, 04:40 in summer in Prague); the safeguards (`minAgeH`, `keep`) are read from the same config.
+# A scheduled run is LIVE, a manual run is a dry run (the plan in the run summary) until dry_run is false. Disable: Actions > Branches cleanup > Disable workflow.
+
+on:
+  schedule:
+    - cron: '__BRANCHES_CRON__'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'true = only the plan in the run summary (nothing is deleted), default'
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: branches-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    permissions:
+      contents: write
+      pull-requests: read
+    uses: moodal-sro/tovarna/.github/workflows/tovarna-branches-cleanup.yml@__TOVARNA_REF__
+    with:
+      repo: __REPO__
+      default-branch: __DEFAULT_BRANCH__
+      runs-on: '__RUNS_ON_CONTROL__'
+      dry-run: ${{ format('{0}', github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false') }}
