@@ -1,0 +1,36 @@
+# Cloudflare Worker of the install wizard (T28d, #468). No secret in this file: GH_APP_PRIVATE_KEY, GH_APP_CLIENT_SECRET and SESSION_KEY
+# are Worker secrets set by the workflow deploy-worker (T28h, #476; worker/README.md). Every SET_<NAME> is filled by scripts/wizard/deploy-config.mjs
+# from the repository variable <NAME> at deploy time; the file in git keeps the placeholders.
+name = "tovarna-wizard"
+main = "src/index.mjs"
+compatibility_date = "2026-11-01"
+workers_dev = true  # public on <name>.<subdomain>.workers.dev (no own domain; Filip 16. 12.)
+
+[vars]
+# The page of the wizard (the only CORS origin) and where the sign-in returns to (with #code=<one-time code>), e.g. https://moodal-sro.github.io and
+# https://moodal-sro.github.io/tovarna/wizard/ . Another site than the Worker is fine: the session is a Bearer token, not a cookie.
+WIZARD_ORIGIN = "SET_WIZARD_ORIGIN"
+WIZARD_URL = "SET_WIZARD_URL"
+# Public origin of this Worker; the callback is WORKER_ORIGIN/api/callback (the same address goes into the GitHub App).
+WORKER_ORIGIN = "SET_WORKER_ORIGIN"
+TEMPLATE_REPO = "moodal-sro/tovarna-start"
+GH_APP_ID = "SET_GH_APP_ID"
+GH_APP_CLIENT_ID = "SET_GH_APP_CLIENT_ID"
+GH_APP_SLUG = "SET_GH_APP_SLUG"
+# The routine role of the beginner profile (one Routine, T28b #466); the secret gets ROUTINE_<ROLE>_ID / _TOKEN.
+ROUTINE_ROLE = "implementator-sonnet"
+
+[[kv_namespaces]]
+binding = "SESSIONS"
+id = "SET_KV_NAMESPACE_ID"
+
+# Limits per IP and per session (general) and for writing the secret (per session). Per Cloudflare location, approximate.
+[[ratelimits]]
+name = "RATE_LIMIT"
+namespace_id = "4681"
+simple = { limit = 60, period = 60 }
+
+[[ratelimits]]
+name = "SECRET_RATE_LIMIT"
+namespace_id = "4682"
+simple = { limit = 5, period = 60 }

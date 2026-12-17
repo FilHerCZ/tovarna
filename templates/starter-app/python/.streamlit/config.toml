@@ -1,0 +1,7 @@
+# The look of the dashboard. The factory fills the colours from design/tokens.json when it writes this starter into your project;
+# change the colours there (never type a colour here by hand) and run `tovarna sync`.
+[theme]
+primaryColor = "__COLOR_PRIMARY__"
+backgroundColor = "__COLOR_SURFACE__"
+secondaryBackgroundColor = "__COLOR_ACCENT_SURFACE__"
+textColor = "__COLOR_TEXT__"

@@ -1,0 +1,117 @@
+name: tovarna dead code
+
+# Reusable workflow (workflow_call), T38 (#493): the weekly scan for code nothing uses any more (knip: unused files and dependencies) - the second net after the wiring guard of T36, which only sees NEW files of a pull request.
+# Called from templates/workflows/dead-code.yml, which owns the triggers (`schedule`, `workflow_dispatch`) and `concurrency`. A WARNING, never a block: findings never make a run red, nothing is deleted.
+# Two jobs, as the night hunt: `scan` runs the project code (install + knip) with `contents: read` and NO token write and NO secret, and uploads only a small JSON (file names); `report` holds `issues: write`, runs no
+# project code (no install) and keeps ONE issue (the dashboard card "Waiting for you" lists it by its label): created / updated while something is found, closed when the code is clean.
+# Exceptions (entry points) live in the config of the project (knip.json, `entryPoints` of tovarna.wiring.json), a file with a mark of T36 is not reported. Projects without package.json and the Python profile are skipped.
+# Price: the scan stops after 5 minutes (scripts/workflows/dead-code.mjs, MAX_SECONDS); the job has a timeout of 10 minutes.
+
+on:
+  workflow_call:
+    inputs:
+      runs-on-hosted: { description: 'JSON of the runner label(s) of the GitHub-hosted jobs (runners.hosted; hosted only, doctor refuses a self-hosted label).', type: string, required: false, default: '"ubuntu-24.04"' }
+      repo:
+        description: Repository this workflow may run in (project.repo).
+        type: string
+        required: true
+      default-branch:
+        description: Default branch (project.defaultBranch).
+        type: string
+        required: true
+      install-command:
+        description: Dependency install command of the project (no secrets); empty = none.
+        type: string
+        required: false
+        default: 'npm ci --ignore-scripts --no-audit --no-fund'
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  scan:
+    name: Scan for unused code (knip)
+    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.repository == inputs.repo && github.event.repository.full_name == github.repository && github.event.repository.fork == false && github.ref == format('refs/heads/{0}', inputs.default-branch) }}
+    runs-on: ${{ fromJSON(inputs.runs-on-hosted) }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      scanned: ${{ steps.scan.outputs.ok }}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: moodal-sro/tovarna/actions/setup@v0
+
+      # No package.json or the Python profile = skip (a green run with a line in the summary).
+      - name: Is there anything to scan
+        id: check
+        uses: moodal-sro/tovarna/actions/run-task@v0
+        with:
+          task: dead-code
+          args: --check
+
+      # The command is set by the caller template (the project), never by an event; it reaches the shell through env only. No secret, no token in this job.
+      - name: Install the dependencies
+        if: ${{ steps.check.outputs.skip != 'true' }}
+        env:
+          INSTALL_COMMAND: ${{ inputs.install-command }}
+        run: |
+          if [ -n "$INSTALL_COMMAND" ]; then bash -ec "$INSTALL_COMMAND"; fi
+
+      - name: Scan (knip)
+        id: scan
+        if: ${{ steps.check.outputs.skip != 'true' }}
+        uses: moodal-sro/tovarna/actions/run-task@v0
+        with:
+          task: dead-code
+          args: --scan
+
+      # actions/upload-artifact v6.0.0 - only the JSON of the result (file names and counts)
+      - name: Upload the result of the scan
+        if: ${{ steps.scan.outputs.ok == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: dead-code
+          path: ${{ runner.temp }}/dead-code.json
+          retention-days: 7
+          if-no-files-found: error
+
+  report:
+    name: Report of the scan
+    needs: scan
+    if: ${{ needs.scan.outputs.scanned == 'true' && github.repository == inputs.repo && github.event.repository.full_name == github.repository && github.event.repository.fork == false }}
+    runs-on: ${{ fromJSON(inputs.runs-on-hosted) }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      # The checkout only gives the data of the project (tovarna.config.json: repository, language); no project code runs, no dependencies are installed.
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: moodal-sro/tovarna/actions/setup@v0
+
+      # actions/download-artifact v7.0.0
+      - name: Download the result of the scan
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: dead-code
+          path: ${{ runner.temp }}/dead-code-in
+
+      - name: Keep the one issue up to date
+        uses: moodal-sro/tovarna/actions/run-task@v0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          task: dead-code
+          args: --report

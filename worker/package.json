@@ -1,0 +1,21 @@
+{
+  "name": "tovarna-wizard-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "FSL-1.1-MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
+    "check": "npm ci --ignore-scripts && npm test"
+  },
+  "dependencies": {
+    "blakejs": "1.2.1",
+    "tweetnacl": "1.0.3"
+  },
+  "devDependencies": {
+    "wrangler": "4.50.0"
+  }
+}

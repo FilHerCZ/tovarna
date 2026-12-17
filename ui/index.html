@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Your software factory</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="top">
+    <h1 id="title">Your software factory</h1>
+    <button id="lang" type="button" class="lang">Čeština</button>
+  </header>
+  <nav class="tabs" role="tablist">
+    <button id="tab-desk" role="tab" type="button" aria-selected="false">Desk</button>
+    <button id="tab-guide" role="tab" type="button" aria-selected="false">Guide</button>
+    <button id="tab-checklist" role="tab" type="button" aria-selected="false">Checklist</button>
+    <button id="tab-now" role="tab" type="button" aria-selected="false">Right now</button>
+    <button id="tab-settings" role="tab" type="button" aria-selected="false">Settings</button>
+    <button id="tab-secret" role="tab" type="button" aria-selected="false">Secret</button>
+    <button id="tab-help" role="tab" type="button" aria-selected="false">Help</button>
+  </nav>
+  <main id="screens"></main>
+  <noscript><p class="noscript">This page needs JavaScript. / Tato stránka potřebuje JavaScript.</p></noscript>
+  <script src="js/strings-pulpit.js"></script>
+  <script src="js/strings-desk.js"></script>
+  <script src="js/strings.js"></script>
+  <script src="js/render-desk.js"></script>
+  <script src="js/render.js"></script>
+  <script src="js/composer.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

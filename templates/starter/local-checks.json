@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "checks": [
+    { "name": "check", "kind": "fast", "argv": ["npm", "run", "check"] },
+    { "name": "secret-scan", "kind": "fast", "argv": ["node", "{TOVARNA}/core/security/bin/secret-scan.mjs"], "secGate": true },
+    { "name": "slop-guard", "kind": "fast", "argv": ["node", "{TOVARNA}/core/gate/bin/slop-guard.mjs"] },
+    { "name": "ui-tokens", "kind": "fast", "argv": ["node", "{TOVARNA}/core/gate/bin/ui-tokens.mjs"] },
+    { "name": "check-full", "kind": "fast", "argv": ["npm", "run", "check:full"], "fullOnly": true }
+  ]
+}

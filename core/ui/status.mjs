@@ -1,0 +1,160 @@
+// core/ui/status.mjs — the document `status.json` of the dashboard (T10e, #259) and its schema.
+// Built from what the checklist already verifies (`core/setup/checklist.mjs`) and from the human sentences of #257 (`core/human/status.mjs`). It is PUBLIC (GitHub Pages): only a closed list of fields,
+// no secret value, no login of a person, no title of an issue. `validateStatus` is the gate: the writers (the workflow task, the local server) refuse a document with an unknown field or a token-like string.
+import { findChecklistIssue, installItems, itemTexts, keepManualTicks, profileOfConfig, progress, verifyItems } from '#core/setup/checklist.mjs';
+import { humanStatus } from '#core/human/status.mjs';
+import { loadProjectFile } from '#core/config/index.mjs';
+import { DEFAULT_LANGUAGE, LANGUAGES, isLanguage } from '#core/i18n/index.mjs';
+import { buildExtras, extrasProblems } from './extras.mjs';
+import { aiProblems, buildAi } from './ai-limit.mjs';
+import { buildDomain, domainProblems } from './domain.mjs';
+import { buildWaiting, waitingProblems } from './waiting.mjs';
+import { buildUsage, usageProblems } from './usage-card.mjs';
+import { buildRetro, retroProblems } from './retro-card.mjs';
+import { buildPulpit, pulpitProblems } from './pulpit.mjs';
+
+export const STATUS_VERSION = 1;
+export const STATUS_SOURCES = Object.freeze(['workflow', 'local']);
+export const ITEM_STATES = Object.freeze(['done', 'todo', 'unknown', 'manual']);
+export const WHO = Object.freeze(['auto', 'ai', 'user']);
+/** Limits of the document: a longer list or text is cut (activity) or refused (texts). */
+export const MAX_ITEMS = 40;
+export const MAX_ACTIVITY = 10;
+export const MAX_TEXT = 600;
+export const MAX_URL = 300;
+const TOKEN_LIKE = /gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|sk-ant-|trig_[A-Za-z0-9]{6,}|-----BEGIN [A-Z ]*KEY|AKIA[0-9A-Z]{12,}/;
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/** Plain https URL without credentials / fragment, or null. */
+export function httpsUrl(v) {
+  try { const u = new URL(String(v)); return u.protocol === 'https:' && !u.username && !u.password && !u.hash && String(v).length <= MAX_URL ? u.toString() : null; } catch { return null; }
+}
+
+/** Address of the published site of a repository on GitHub Pages (`owner.github.io/name/`, or the root for a repository named `owner.github.io`). */
+export function pagesUrl(repo) {
+  if (!REPO_RE.test(String(repo))) return null;
+  const [owner, name] = repo.split('/');
+  const host = `${owner.toLowerCase()}.github.io`;
+  return name.toLowerCase() === host ? `https://${host}/` : `https://${host}/${name}/`;
+}
+/** Address of the dashboard inside it (slot `tovarna/`, T10d). */
+export const dashboardUrl = (repo) => { const p = pagesUrl(repo); return p ? `${p}tovarna/` : null; };
+
+const only = (obj, keys) => (obj && typeof obj === 'object' && !Array.isArray(obj) ? Object.keys(obj).filter((k) => !keys.includes(k)).map((k) => `unknown field ${k}`) : ['not an object']);
+const str = (v, max = MAX_TEXT) => typeof v === 'string' && v.length > 0 && v.length <= max;
+const int = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
+
+function textsProblems(texts, fields, at) {
+  const out = only(texts, LANGUAGES);
+  for (const l of LANGUAGES) {
+    const x = texts?.[l];
+    out.push(...only(x, fields).map((p) => `${at}.${l}: ${p}`));
+    for (const f of fields.filter((k) => k !== 'risk')) if (!str(x?.[f])) out.push(`${at}.${l}.${f}: text required`);
+    if (x && 'risk' in x && !str(x.risk)) out.push(`${at}.${l}.risk: bad text`);
+  }
+  return out;
+}
+
+/** Problems of a status document (empty list = valid). Exact schema: any field that is not listed is a problem. @returns {string[]} */
+export function validateStatus(s) {
+  const out = only(s, ['v', 'generatedAt', 'source', 'language', 'progress', 'items', 'activity', 'app', 'secrets', 'help', 'costs', 'undo', 'ai', 'advisor', 'domain', 'waiting', 'usage', 'retro', 'pulpit']);
+  if (out[0] === 'not an object') return out;
+  if (s.v !== STATUS_VERSION) out.push('v: must be 1');
+  if (typeof s.generatedAt !== 'string' || Number.isNaN(Date.parse(s.generatedAt))) out.push('generatedAt: ISO time required');
+  if (!STATUS_SOURCES.includes(s.source)) out.push(`source: one of ${STATUS_SOURCES.join('|')}`);
+  if (!isLanguage(s.language)) out.push('language: unknown');
+  out.push(...only(s.progress, ['done', 'total']));
+  if (!int(s.progress?.done, MAX_ITEMS) || !int(s.progress?.total, MAX_ITEMS)) out.push('progress: integers required');
+  if (!Array.isArray(s.items) || s.items.length > MAX_ITEMS) out.push('items: a list of at most 40');
+  (Array.isArray(s.items) ? s.items : []).forEach((i, n) => {
+    const at = `items[${n}]`;
+    out.push(...only(i, ['id', 'who', 'state', 'optional', 'minutes', 'url', 'extraUrl', 'text']).map((p) => `${at}: ${p}`));
+    if (!/^[a-z][a-z0-9-]{0,40}$/.test(i?.id ?? '')) out.push(`${at}.id: bad id`);
+    if (!WHO.includes(i?.who)) out.push(`${at}.who: one of ${WHO.join('|')}`);
+    if (!ITEM_STATES.includes(i?.state)) out.push(`${at}.state: one of ${ITEM_STATES.join('|')}`);
+    if (typeof i?.optional !== 'boolean') out.push(`${at}.optional: boolean`);
+    if (!int(i?.minutes, 600)) out.push(`${at}.minutes: integer`);
+    if (i?.url !== null && httpsUrl(i?.url) === null) out.push(`${at}.url: https URL or null`);
+    if ('extraUrl' in (i ?? {}) && i.extraUrl !== null && httpsUrl(i.extraUrl) === null) out.push(`${at}.extraUrl: https URL or null`); // T10l (#292): optional, an older document without it stays valid
+    out.push(...textsProblems(i?.text, i?.optional ? ['what', 'why', 'risk'] : ['what', 'why'], `${at}.text`));
+  });
+  if (!Array.isArray(s.activity) || s.activity.length > MAX_ACTIVITY) out.push('activity: a list of at most 10');
+  (Array.isArray(s.activity) ? s.activity : []).forEach((a, n) => {
+    const at = `activity[${n}]`;
+    out.push(...only(a, ['kind', 'number', 'url', 'status', 'text']).map((p) => `${at}: ${p}`));
+    if (!['issue', 'pr'].includes(a?.kind)) out.push(`${at}.kind: issue|pr`);
+    if (!int(a?.number, 1e9) || a?.number < 1) out.push(`${at}.number: positive integer`);
+    if (httpsUrl(a?.url) === null) out.push(`${at}.url: https URL`);
+    if (!/^[a-z]{2,20}$/.test(a?.status ?? '')) out.push(`${at}.status: bad id`);
+    out.push(...textsProblems(a?.text, ['text'], `${at}.text`));
+  });
+  out.push(...only(s.app, ['url']));
+  if (s.app?.url !== null && httpsUrl(s.app?.url) === null) out.push('app.url: https URL or null');
+  out.push(...extrasProblems(s));
+  out.push(...aiProblems(s)); // T12d (#268): optional
+  out.push(...domainProblems(s)); // T18c (#358): optional
+  out.push(...waitingProblems(s)); // T19a (#391): optional
+  out.push(...usageProblems(s)); // T23a (#418): optional
+  out.push(...retroProblems(s)); // T23b (#452): optional
+  out.push(...pulpitProblems(s)); // T28e (#471): optional
+  if (TOKEN_LIKE.test(JSON.stringify(s))) out.push('a value looks like a token or a key: the document is refused');
+  return out;
+}
+
+/** The open tasks and changes as human sentences (#257). The title of an issue is NOT copied (the page is public); only the queue state, the number and the link. */
+export async function buildActivity({ api, repo, root }) {
+  const wq = loadProjectFile('workQueue', root);
+  const label = wq?.labels?.prompt ?? 'prompt';
+  const asList = (v) => (Array.isArray(v) ? v : []);
+  const issues = asList(await api('GET', `/repos/${repo}/issues?state=open&labels=${encodeURIComponent(label)}&per_page=30`)).filter((i) => !i.pull_request);
+  const prs = asList(await api('GET', `/repos/${repo}/pulls?state=open&per_page=30`));
+  const out = [];
+  for (const [kind, list] of [['pr', prs], ['issue', issues]]) {
+    for (const x of list) {
+      const url = httpsUrl(x.html_url);
+      const h = humanStatus({ labels: x.labels, url: url ?? undefined, wq }, DEFAULT_LANGUAGE);
+      if (!h.state || !url) continue; // not in the queue: nothing to say to a person
+      out.push({ kind, number: x.number, url, status: h.id, text: Object.fromEntries(LANGUAGES.map((l) => [l, { text: humanStatus({ labels: x.labels, url, wq }, l).text }])) });
+    }
+  }
+  return out.slice(0, MAX_ACTIVITY);
+}
+
+/**
+ * @param {{ api: Function, config: object, releaseTrain?: object, root: string, limited?: boolean, source: 'workflow'|'local', now?: Date, resolver?: object }} o
+ *   `resolver` (T18c) = DNS resolver for the card "Custom domain" (`{ resolveCname, resolve4, resolve6 }`); without it the card says `unknown`, and a project without a domain asks nothing.
+ *   `limited` = the token of a workflow (the items that need admin rights stay `unknown`, never a false ✅); the local server asks with the rights of the person (`gh auth`).
+ * @returns {Promise<object>} a document that passed `validateStatus` (else this throws: nothing wrong is ever published)
+ */
+export async function buildStatus({ api, config, releaseTrain, root, limited = false, source, now = new Date(), resolver = null }) {
+  const profile = profileOfConfig(config);
+  const language = isLanguage(config.project?.language) ? config.project.language : DEFAULT_LANGUAGE;
+  let rows = await verifyItems(installItems(profile), { api, repo: profile.repo, root, config, releaseTrain, profile, limited });
+  try { const found = await findChecklistIssue(api, profile.repo); if (found) rows = keepManualTicks(rows, found.body, language); } catch { /* a person's ticks are a bonus; without them the machine's answer stands */ }
+  let activity = [];
+  try { activity = await buildActivity({ api, repo: profile.repo, root }); } catch { /* no right to read issues / pulls: the page shows "nothing running" */ }
+  const domainCard = await buildDomain({ config, repo: profile.repo, api, resolver });
+  const waitingCard = await buildWaiting({ api, repo: profile.repo, root, now }); // T19a (#391)
+  const usageCard = buildUsage({ config, root, repo: profile.repo, now }); // T23a (#418): from the state file of the Dispatcher; none = no card
+  const retroCard = buildRetro({ config, root, now }); // T23b (#452): from the retro ledger of T20a; none = the page says "no data yet"
+  const status = {
+    v: STATUS_VERSION,
+    generatedAt: now.toISOString(),
+    source,
+    language,
+    progress: progress(rows),
+    items: rows.map((r) => ({ id: r.item.id, who: r.item.who, state: r.state, optional: r.item.optional === true, minutes: r.item.minutes ?? 0, url: httpsUrl(r.item.url), ...(r.item.extraUrl ? { extraUrl: httpsUrl(r.item.extraUrl) } : {}), text: itemTexts(r.item) })),
+    activity,
+    app: { url: profile.deploy === 'pages' ? pagesUrl(profile.repo) : null },
+    ai: buildAi({ profile, config, root, now }), // T12d (#268): the AI limit from the ledger
+    ...(waitingCard ? { waiting: waitingCard } : {}), // T19a (#391): only while an issue waits for the person's answers
+    ...(usageCard ? { usage: usageCard } : {}), // T23a (#418): only when the ledger has rows of this week
+    ...(retroCard ? { retro: retroCard } : {}), // T23b (#452): only when the retro ledger has rows of the last 30 days
+    pulpit: await buildPulpit({ api, repo: profile.repo, root, config, activity, lang: language }), // T28e (#471): approvals, idea form, advisor, settings links
+    ...(domainCard ? { domain: domainCard } : {}), // T18c (#358): only a project with a custom domain has the key
+    ...buildExtras({ profile, root, repo: profile.repo, config, lang: language }), // T10f (#260): names of the variables, the Help link, the cost links
+  };
+  const problems = validateStatus(status);
+  if (problems.length) throw new Error(`status.json is not valid: ${problems.slice(0, 3).join('; ')}`);
+  return status;
+}

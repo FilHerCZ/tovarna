@@ -1,0 +1,83 @@
+name: tovarna fingerprints check
+
+# Reusable workflow (workflow_call), port of upstream fingerprints-check.yml (RELEASE-ROLLBACK-1): a PR that changes the stored fingerprints may change
+# only those that match the code in that PR. Otherwise the next plan would lie (it would not deploy a change the fingerprint "already knows").
+# The adapter decides: a project without the firebase deploy adapter (deploy-none) has no fingerprints - the verify task exits 0 and nothing is built.
+# Caller template keeps the upstream trigger (pull_request with paths of the fingerprint directory / the check scripts).
+# GitHub-hosted by default, no secrets, no cloud, read-only repo. The project build runs without lifecycle scripts, as in the deploy workflows.
+# POUCENI(#1562): a PR `<records-branch-prefix>*` opened by github-actions[bot] is skipped here (green "skipped"); the job `records` of the deploy workflow verifies it.
+
+on:
+  workflow_call:
+    inputs:
+      repo:
+        description: Repository this workflow may run in (project.repo).
+        type: string
+        required: true
+      runs-on:
+        description: JSON of the runner label(s).
+        type: string
+        required: false
+        default: '"ubuntu-latest"'
+      records-branch-prefix:
+        description: Prefix of the branches the deploy workflow opens fingerprint PRs from (bot PRs there are skipped).
+        type: string
+        required: false
+        default: 'deploy-records/'
+      build-command:
+        description: Build of every codebase (set by the caller template); empty = no build step. Runs without secrets.
+        type: string
+        required: false
+        default: ''
+      timeout-minutes:
+        type: number
+        required: false
+        default: 30
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tovarna-fingerprints-check-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    name: verify-records --compute
+    if: ${{ github.event_name == 'pull_request' && github.repository == inputs.repo && github.event.repository.full_name == github.repository && github.event.repository.fork == false && inputs.records-branch-prefix != '' && !(github.actor == 'github-actions[bot]' && startsWith(github.event.pull_request.head.ref, inputs.records-branch-prefix)) }}
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      # actions/checkout v4.4.0 - the PR head (exactly the tree the fingerprint belongs to) and the full history for `base...HEAD`
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: moodal-sro/tovarna/actions/setup@v0
+
+      # Cheap first: a PR that does not change the fingerprints needs no build.
+      - name: Does the PR change fingerprints?
+        id: changed
+        uses: moodal-sro/tovarna/actions/run-task@v0
+        with:
+          task: verify-records
+          args: --base-ref origin/${{ github.event.pull_request.base.ref }} --changed-only
+
+      - name: Install + build (every codebase, no lifecycle scripts)
+        if: steps.changed.outputs.any == 'true' && inputs.build-command != ''
+        env:
+          BUILD_COMMAND: ${{ inputs.build-command }}
+        run: bash -ec "$BUILD_COMMAND"
+
+      - name: Fingerprints in the PR == fingerprints computed from the code
+        if: steps.changed.outputs.any == 'true'
+        uses: moodal-sro/tovarna/actions/run-task@v0
+        with:
+          task: verify-records
+          args: --base-ref origin/${{ github.event.pull_request.base.ref }} --compute

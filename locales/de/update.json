@@ -1,0 +1,20 @@
+{
+  "title": "Neue tovarna-Version: {latest}",
+  "intro": "Es gibt eine neue Version der Fabrik (**{latest}**); dein Projekt läuft auf **{current}**. Wenn du eine Weile wartest, geht nichts kaputt, aber neue Versionen beheben Fehler und bringen Neues mit.",
+  "changesHeading": "Was ist neu",
+  "noSection": "Für dieses Release gibt es keine Beschreibung in einfachen Worten. Die vollständige Liste der Änderungen findest du auf der [Release-Seite]({url}).",
+  "stepsHeading": "So aktualisierst du (ein paar Taps)",
+  "stepsIntro": "GitHub erlaubt es einem automatischen Lauf nicht, Dateien in `.github/workflows` zu ändern, deshalb bestätigst du die Änderung selbst. Mach das für jede Datei:",
+  "fileLine": "ersetze `{old}` durch `{latest}` ({count}×)",
+  "stepsHow": "1. Tippe auf den Link der Datei; der Editor öffnet sich. 2. Ersetze die alte Version überall durch die neue (im Editor Strg+H, auf dem Mac ⌘⌥F, „Alle ersetzen“). 3. Tippe auf „Commit changes…“, lass „Commit directly to the {branch} branch“ ausgewählt und bestätige mit „Commit changes“.",
+  "terminal": "In einem Terminal oder Codespace reicht ein Befehl: `tovarna sync --ref {latest}`.",
+  "after": "Wenn alle Dateien erledigt sind (das Projekt läuft dann auf der neuen Version statt auf {current}), schließt sich diese Aufgabe beim nächsten wöchentlichen Lauf von selbst. Um es sofort zu prüfen: Tab Actions → „Tovarna update“ → Run workflow.",
+  "tokenHint": "Du möchtest es nächstes Mal ohne Klicken? Füge dem Repository das Secret `TOVARNA_UPDATE_TOKEN` hinzu (ein Token, das Dateien und Workflows ändern darf), dann schicke ich dir statt dieser Aufgabe einen fertigen Pull Request zur Freigabe.",
+  "fallback": "Ein fertiger Pull Request hat nicht geklappt ({why}), deshalb schicke ich diese Aufgabe.",
+  "closeComment": "Dein Projekt läuft schon auf {current}, ich schließe diese Aufgabe. Danke!",
+  "prTitle": "Fabrik auf {latest} aktualisieren",
+  "prIntro": "Hebt die Fabrik auf **{latest}**. Geändert werden nur die Versionsverweise in den Dateien von `.github/workflows`.",
+  "prMerge": "Sobald du ihn freigibst und mergst, läuft das Projekt auf der neuen Version.",
+  "commit": "Fabrik auf {latest} aktualisieren",
+  "summary": "Fabrik-Update: {status}"
+}

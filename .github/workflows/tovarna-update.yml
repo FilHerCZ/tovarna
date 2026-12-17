@@ -1,0 +1,67 @@
+name: tovarna update
+
+# Reusable workflow (workflow_call), T12c (#267): the weekly "is there a newer tovarna?" check of a project (scripts/workflows/update.mjs). Called from templates/workflows/update.yml, which owns the triggers.
+# WHY an issue by default: the workflow token (GITHUB_TOKEN) may NOT change files in `.github/workflows/` (GitHub refuses it, and no permission can lift that), so a PR that moves the pins cannot be made without
+# an extra credential. Default (no extra secret, works for a beginner): ONE issue "New tovarna version" with the changelog in plain words (the section "Pro uživatele" of the release) and the exact clicks.
+# Optional: when the project adds the secret TOVARNA_UPDATE_TOKEN (a PAT or a GitHub App token that may change workflows), the same run opens a ready PR instead; any failure of it falls back to the issue.
+# Everything from the release is DATA (cut, HTML made inert, @mentions broken). The latest release is read from the PUBLIC API without a token. No PR code runs: the checkout is the DEFAULT BRANCH without credentials.
+# The optional token is read only by the one step that needs it and is never printed or put into a text.
+
+on:
+  workflow_call:
+    inputs:
+      runs-on-hosted: { description: 'JSON of the runner label(s) of the GitHub-hosted jobs (runners.hosted; hosted only, doctor refuses a self-hosted label).', type: string, required: false, default: '"ubuntu-24.04"' }
+      repo:
+        description: Repository this workflow may run in (project.repo).
+        type: string
+        required: true
+      default-branch:
+        description: Default branch (project.defaultBranch).
+        type: string
+        required: true
+    secrets:
+      UPDATE_TOKEN:
+        required: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  update:
+    name: Check for a newer tovarna
+    # the schedule or a manual run, in THIS repository, never a fork, only from the default branch
+    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.repository == inputs.repo && github.event.repository.full_name == github.repository && github.event.repository.fork == false && github.ref == format('refs/heads/{0}', inputs.default-branch) }}
+    runs-on: ${{ fromJSON(inputs.runs-on-hosted) }}
+    timeout-minutes: 10
+    # reads the installed workflow files (contents) and writes the one issue (issues); the optional token does the PR on its own rights
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          ref: ${{ inputs.default-branch }}
+          persist-credentials: false
+
+      - uses: moodal-sro/tovarna/actions/setup@v0
+
+      - name: Compare the pinned version with the latest release
+        uses: moodal-sro/tovarna/actions/run-task@v0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TOVARNA_UPDATE_TOKEN: ${{ secrets.UPDATE_TOKEN }}
+        with:
+          task: update
+
+      # T40 (#495): the same weekly run also watches the AI models of the config (models-eol.json of the package; no network, no paid call): one issue while a model ends, closed when none does.
+      # Runs even when the update step above failed (`!cancelled()`): the two watches are independent.
+      - name: Check for AI models that end
+        if: ${{ !cancelled() }}
+        uses: moodal-sro/tovarna/actions/run-task@v0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          task: model-eol
