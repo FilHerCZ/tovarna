@@ -1,0 +1,20 @@
+{
+  "title": "Nová verze továrny: {latest}",
+  "intro": "Vyšla nová verze továrny (**{latest}**), tvůj projekt jede na **{current}**. Nic se nerozbije, když chvíli počkáš, ale nové verze opravují chyby a přidávají věci.",
+  "changesHeading": "Co je nového",
+  "noSection": "Popis změn lidskou řečí u tohoto vydání chybí. Celý seznam změn najdeš na [stránce vydání]({url}).",
+  "stepsHeading": "Jak to aktualizovat (pár klepnutí)",
+  "stepsIntro": "GitHub nedovolí automatickému běhu měnit soubory v `.github/workflows`, proto změnu potvrdíš ty. Udělej to u každého souboru:",
+  "fileLine": "{count}× nahradit `{old}` za `{latest}`",
+  "stepsHow": "1. Klepni na odkaz u souboru, otevře se editor. 2. Všude nahraď starou verzi novou (v editoru Ctrl+H, na Macu ⌘⌥F, „Nahradit vše“). 3. Klepni na „Commit changes…“, nech „Commit directly to the {branch} branch“ a potvrď „Commit changes“.",
+  "terminal": "V terminálu nebo v Codespace to jde jedním příkazem: `tovarna sync --ref {latest}`.",
+  "after": "Až budou všechny soubory hotové (projekt pak jede na novou verzi místo {current}), tenhle úkol se při příštím týdenním běhu sám zavře. Hned to zjistíš v záložce Actions → „Tovarna update“ → Run workflow.",
+  "tokenHint": "Chceš příště bez klikání? Přidej do repa tajemství `TOVARNA_UPDATE_TOKEN` (token s právem měnit soubory a workflowy) a místo úkolu ti pošlu hotový pull request ke schválení.",
+  "fallback": "Hotový pull request se nepovedl ({why}), proto posílám tenhle úkol.",
+  "closeComment": "Tvůj projekt už jede na {current}, úkol zavírám. Díky!",
+  "prTitle": "Aktualizace továrny na {latest}",
+  "prIntro": "Posouvá verzi továrny na **{latest}**. Mění jen odkazy na verzi v souborech `.github/workflows`.",
+  "prMerge": "Až to schválíš a sloučíš, projekt poběží na nové verzi.",
+  "commit": "Aktualizace továrny na {latest}",
+  "summary": "Aktualizace továrny: {status}"
+}

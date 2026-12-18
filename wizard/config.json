@@ -1,0 +1,8 @@
+{
+  "backendUrl": "https://tovarna-wizard.fhemerka.workers.dev",
+  "templateOwner": "moodal-sro",
+  "templateName": "tovarna-start",
+  "claudeUrl": "https://claude.ai/new",
+  "chatgptUrl": "https://chatgpt.com/",
+  "pollMs": 3000
+}

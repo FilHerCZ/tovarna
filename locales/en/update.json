@@ -1,0 +1,20 @@
+{
+  "title": "New tovarna version: {latest}",
+  "intro": "A new version of the factory is out (**{latest}**); your project runs on **{current}**. Nothing breaks if you wait a while, but new versions fix bugs and add things.",
+  "changesHeading": "What's new",
+  "noSection": "This release has no plain-words description. You can find the full list of changes on the [release page]({url}).",
+  "stepsHeading": "How to update (a few taps)",
+  "stepsIntro": "GitHub does not let an automatic run change files in `.github/workflows`, so you confirm the change yourself. Do this for each file:",
+  "fileLine": "replace `{old}` with `{latest}` ({count}×)",
+  "stepsHow": "1. Tap the link of the file; the editor opens. 2. Replace the old version with the new one everywhere (in the editor Ctrl+H, on a Mac ⌘⌥F, \"Replace all\"). 3. Tap \"Commit changes…\", keep \"Commit directly to the {branch} branch\" and confirm with \"Commit changes\".",
+  "terminal": "In a terminal or Codespace one command does it: `tovarna sync --ref {latest}`.",
+  "after": "When every file is done (the project then runs on the new version instead of {current}), this task closes itself on the next weekly run. To check right away: Actions tab → \"Tovarna update\" → Run workflow.",
+  "tokenHint": "Want it without clicking next time? Add the secret `TOVARNA_UPDATE_TOKEN` to the repository (a token that may change files and workflows) and I will send a ready pull request for approval instead of this task.",
+  "fallback": "A ready pull request did not work out ({why}), so I am sending this task.",
+  "closeComment": "Your project already runs on {current}, closing this task. Thanks!",
+  "prTitle": "Update the factory to {latest}",
+  "prIntro": "Moves the factory to **{latest}**. It only changes the version references in the files of `.github/workflows`.",
+  "prMerge": "Once you approve and merge it, the project runs on the new version.",
+  "commit": "Update the factory to {latest}",
+  "summary": "Factory update: {status}"
+}

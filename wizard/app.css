@@ -1,0 +1,77 @@
+/* wizard/app.css — the install wizard (T28c, #467). Factory palette: sage #6B9080, cream #F6F4E8, never purple. Mobile first; contrast of text on the backgrounds >= 4.5:1. */
+:root { --sage: #6b9080; --sage-dark: #3f5f51; --cream: #f6f4e8; --ink: #1f2a25; --muted: #4a5750; --line: #cfd6c8; --card: #ffffff; --err: #a3262a; --ok: #2f6b3f; --p: #6b9080; }
+* { box-sizing: border-box; }
+html { font-size: 16px; }
+body { margin: 0; background: var(--cream); color: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.5; }
+.skip { position: absolute; left: -999px; top: 0; background: var(--ink); color: #fff; padding: 8px 12px; }
+.skip:focus { left: 8px; top: 8px; z-index: 9; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; background: var(--sage-dark); color: #fff; }
+.top h1 { margin: 0; font-size: 1.05rem; font-weight: 650; }
+.langs { display: flex; gap: 4px; }
+.langs button { min-width: 44px; min-height: 44px; border: 1px solid #fff; background: transparent; color: #fff; border-radius: 8px; font: inherit; cursor: pointer; }
+.langs button[aria-pressed="true"] { background: #fff; color: var(--sage-dark); font-weight: 650; }
+main { max-width: 680px; margin: 0 auto; padding: 16px 16px 48px; }
+.count { margin: 4px 0; color: var(--muted); font-size: .9rem; }
+.steps { display: flex; gap: 6px; list-style: none; padding: 0; margin: 0 0 20px; font-size: .8rem; flex-wrap: wrap; }
+.steps li { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--muted); }
+.steps li.now { background: var(--sage-dark); color: #fff; border-color: var(--sage-dark); font-weight: 650; }
+.steps li.done { background: #e4ece6; color: var(--sage-dark); }
+h2 { font-size: 1.5rem; line-height: 1.25; margin: 0 0 8px; }
+h2:focus { outline: none; }
+h3 { font-size: 1.05rem; margin: 0 0 6px; }
+.lead { color: var(--muted); margin: 0 0 16px; }
+.points { padding-left: 20px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 0 0 14px; display: block; }
+.cards { display: grid; gap: 10px; }
+.cards.two { grid-template-columns: 1fr; }
+@media (min-width: 560px) { .cards.two { grid-template-columns: 1fr 1fr; } }
+.choice { cursor: pointer; position: relative; }
+.choice input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.choice .ct { display: block; font-weight: 650; }
+.choice .cx { display: block; color: var(--muted); font-size: .92rem; }
+.choice.on { border: 2px solid var(--sage-dark); background: #eef3ee; }
+.choice:focus-within { outline: 3px solid var(--sage); outline-offset: 2px; }
+.tag { font-style: normal; font-size: .75rem; background: var(--sage-dark); color: #fff; border-radius: 999px; padding: 1px 8px; margin-left: 6px; }
+.field { margin: 0 0 14px; border: 0; padding: 0; }
+.field label, .field legend { display: block; font-weight: 600; margin-bottom: 4px; padding: 0; }
+.hint { margin: 0 0 4px; color: var(--muted); font-size: .88rem; }
+input[type="text"], input[type="url"], input[type="password"], select, textarea { width: 100%; padding: 10px 12px; font: inherit; border: 1px solid #8a968f; border-radius: 8px; background: #fff; color: var(--ink); min-height: 44px; }
+textarea { resize: vertical; }
+input:focus, select:focus, textarea:focus, button:focus-visible, a:focus-visible { outline: 3px solid var(--sage); outline-offset: 2px; }
+[aria-invalid="true"] { border-color: var(--err); }
+.err, .problem { color: var(--err); margin: 4px 0 0; font-weight: 600; }
+.ok { color: var(--ok); font-weight: 600; margin: 8px 0 0; }
+.wait { color: var(--muted); margin: 8px 0 0; }
+.signed { color: var(--sage-dark); font-weight: 600; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.btn, button { display: inline-block; min-height: 44px; padding: 10px 16px; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; text-align: center; border: 1px solid var(--sage-dark); }
+.primary { background: var(--sage-dark); color: #fff; }
+.ghost { background: #fff; color: var(--sage-dark); }
+button:disabled { opacity: .55; cursor: not-allowed; }
+.nav { display: flex; justify-content: space-between; gap: 12px; margin-top: 20px; }
+.how { padding-left: 22px; }
+.how li { margin-bottom: 6px; }
+.preview .mock { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #fff; }
+.preview .bar { background: var(--p); color: #fff; padding: 10px 14px; font-weight: 650; text-shadow: 0 0 2px rgba(0, 0, 0, .45); }
+.preview .body { padding: 16px; }
+.btn-mock { display: inline-block; background: var(--p); color: #fff; border-radius: 8px; padding: 8px 14px; text-shadow: 0 0 2px rgba(0, 0, 0, .45); }
+.progress { list-style: none; padding: 0; margin: 0 0 16px; }
+.progress li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; margin-bottom: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.progress li.done { border-color: var(--ok); }
+.progress li.running { border-color: var(--sage-dark); border-width: 2px; }
+.progress li.failed { border-color: var(--err); color: var(--err); }
+.failure { border-color: var(--err); }
+.noscript { padding: 16px; }
+/* T50b: the placeholder shown until the first paint replaces it (no empty white flash while the config and the catalog load) */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.sk { background: #e4ece6; border-radius: 8px; margin: 0 0 12px; }
+.sk-bar { height: 28px; width: 70%; border-radius: 999px; }
+.sk-title { height: 32px; width: 60%; }
+.sk-line { height: 16px; width: 100%; }
+.sk-line.short { width: 45%; }
+.sk-card { height: 120px; border: 1px solid var(--line); background: var(--card); border-radius: 12px; }
+@media (prefers-reduced-motion: no-preference) { .sk { animation: sk-pulse 1.2s ease-in-out infinite; } }
+@keyframes sk-pulse { 50% { opacity: .55; } }
+.finish { display: block; width: 100%; margin: 16px 0 8px; font-size: 1.1rem; }
+button.example { width: 100%; text-align: left; font: inherit; color: var(--ink); cursor: pointer; min-height: 44px; margin: 0; }
+button.example:hover { border-color: var(--sage-dark); background: #eef3ee; }
